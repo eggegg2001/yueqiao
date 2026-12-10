@@ -1,0 +1,7 @@
+.storage-page { max-inline-size:660px; margin:auto; padding:40px 24px; }
+.storage-page h1 { font-size:20px; }
+.storage-page .page-subtitle { margin-block-start:12px; }
+#location-name { margin-block:28px 20px; font-size:16px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#message { margin-block-start:16px; color:#267044; font-size:12px; }
+#storage-error { margin-block-start:16px; }
+@media(max-width:480px) { .storage-page { padding:28px 20px; } }

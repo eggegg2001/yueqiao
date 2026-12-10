@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模拟阅卷</title><link rel="icon" type="image/svg+xml" sizes="any" href="../icons/yueqiao.svg?v=glasses-2">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+  <header class="exam-header"><span>模拟阅卷</span></header>
+  <nav class="exam-toolbar" aria-label="阅卷工具栏">
+    <div class="task-info"><span>题块:37</span><span class="task-count">我的已阅/我的任务 <strong id="graded-count">0</strong>/<span id="total-count">48</span></span></div>
+    <div class="toolbar-actions"><button type="button" id="show-answer" data-action="answer">查看答案</button><button type="button" id="show-history" data-action="history">阅卷历史</button></div>
+  </nav>
+  <main id="grading-workspace" class="grading-workspace">
+    <section class="paper-column" aria-label="当前学生答题卡">
+      <div class="paper-stage" id="paper-stage">
+        <img id="answer-image" src="cards/01.jpg" alt="第 37 题 · 学生答题卡原图" draggable="false">
+        <div id="image-obstruction" class="image-obstruction" aria-hidden="true"></div>
+        <output id="score-overlay" class="score-overlay" for="score-input" aria-hidden="true"></output>
+        <div id="image-status" class="image-status" role="status" hidden>原图正在加载…</div>
+      </div>
+      <p id="page-message" class="page-message" role="status" aria-live="polite"></p>
+    </section>
+    <aside class="score-board" aria-label="分数输入与提交">
+      <div class="score-board-title">题号：37</div>
+      <div class="score-board-body">
+        <p class="score-range">*分数在0到6之间</p>
+        <label class="score-label" for="score-input">本题得分</label>
+        <input id="score-input" type="number" min="0" max="6" step="0.5" inputmode="decimal" autocomplete="off" aria-label="本题得分" aria-describedby="score-rule">
+        <p id="score-rule" class="score-total">合计:<span id="total-score">0</span>分</p>
+        <p id="score-error" class="score-error" role="alert" hidden></p>
+      </div>
+      <div class="score-board-actions"><button type="button" id="submit-button" class="submit-button">提交</button></div>
+    </aside>
+  </main>
+  <dialog id="answer-dialog" class="platform-dialog" aria-labelledby="answer-title"><div class="dialog-heading"><h2 id="answer-title">查看答案</h2><button type="button" data-close="answer-dialog" aria-label="关闭答案">关闭</button></div><div id="answer-content" class="answer-content"></div></dialog>
+  <dialog id="history-dialog" class="platform-dialog history-dialog" aria-labelledby="history-title"><div class="dialog-heading"><h2 id="history-title">阅卷历史</h2><button type="button" data-close="history-dialog" aria-label="关闭阅卷历史">关闭</button></div><div id="history-content" class="history-content"></div></dialog>
+  <dialog id="history-image-dialog" class="platform-dialog history-image-dialog" aria-labelledby="history-image-title"><div class="dialog-heading"><h2 id="history-image-title">答卷原图</h2><button type="button" data-close="history-image-dialog" aria-label="关闭原图">关闭</button></div><div class="history-original-content"><img id="history-original" alt="答卷原图"></div></dialog>
+  <link rel="stylesheet" href="../motion.css">
+  <script src="../content.js"></script>
+  <script src="../execution.js"></script>
+  <script type="module" src="demo.js"></script>
+</body>
+</html>

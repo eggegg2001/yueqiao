@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>阅桥</title><link rel="icon" type="image/svg+xml" sizes="any" href="icons/yueqiao.svg?v=glasses-2">
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="motion.css">
+</head>
+<body>
+  <section id="website-update-notice" class="website-update-notice" aria-label="版本更新" hidden></section>
+  <div id="main-page"><div id="app"></div><div id="task-home" hidden inert aria-hidden="true"></div></div>
+  <dialog id="task-sheet" class="bottom-sheet task-sheet" aria-label="阅卷任务"><header class="task-sheet-bar"><span class="task-sheet-handle" aria-hidden="true"></span><button type="button" class="button secondary icon-button" data-action="close-task" aria-label="关闭任务面板"><img class="ui-icon" src="icons/ui/x.svg" width="18" height="18" alt=""></button></header><div id="task-sheet-content"></div></dialog>
+  <div id="task-action-menu" class="task-action-menu" popover="auto" role="menu" aria-label="任务操作"></div>
+  <div id="toast" popover="manual" role="status" aria-live="polite" hidden></div>
+  <dialog id="model-edit-sheet" class="bottom-sheet model-edit-sheet" aria-labelledby="model-edit-title"><header class="sheet-header"><button type="button" class="button secondary icon-button" data-action="close-model-editor" aria-label="关闭编辑"><img class="ui-icon" src="icons/ui/x.svg" width="18" height="18" alt=""></button><h2 id="model-edit-title">编辑AI模型</h2><button type="button" class="button" data-action="save-model-editor">保存</button></header><div id="model-edit-body"></div></dialog>
+  <dialog id="config-sheet" class="bottom-sheet" aria-labelledby="sheet-title"><header class="sheet-header"><div class="sheet-heading"><h2 id="sheet-title"></h2><span id="sheet-page-action"></span></div><button type="button" class="button secondary" data-action="close-sheet" aria-label="关闭配置">关闭</button></header><div id="sheet-body"></div><footer class="sheet-footer"><button type="button" class="button" data-action="sheet-confirm">确认</button></footer></dialog>
+  <dialog id="task-total-dialog" class="delete-dialog" aria-labelledby="task-total-title"><form id="task-total-form" novalidate><h2 id="task-total-title">修改总阅卷份数</h2><label class="field"><span class="sr-only">总阅卷份数</span><span class="unit-input"><input id="task-total-input" type="number" inputmode="numeric" min="1" step="1" required placeholder="请输入总份数" aria-label="总阅卷份数" aria-describedby="task-total-hint"><span class="input-unit" aria-hidden="true">份</span></span></label><p id="task-total-hint" class="hint"></p><p id="task-total-error" class="field-alert" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="button secondary" id="task-total-cancel">取消</button><button class="button" type="submit" id="task-total-confirm">保存</button></div></form></dialog>
+  <dialog id="dialog"><header><h2>详细内容</h2><button class="button secondary" id="close-dialog">关闭</button></header><div id="dialog-content"></div></dialog>
+  <dialog id="image-dialog" class="image-dialog" aria-labelledby="image-dialog-title"><header><h2 id="image-dialog-title">预览原图</h2><button type="button" class="button secondary" id="close-image-dialog" autofocus>关闭</button></header><p id="image-preview-status" class="hint" role="status">正在读取原图…</p><img id="original-image" alt="从选中网页元素读取的答题原图" hidden></dialog>
+  <dialog id="finish-dialog" class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="finish-title" aria-describedby="finish-description">
+    <form method="dialog">
+      <h2 id="finish-title">终止此任务？</h2>
+      <p id="finish-description"></p>
+      <div class="dialog-actions">
+        <button class="button secondary" id="finish-cancel" value="cancel" autofocus>取消</button>
+        <button class="button destructive" id="finish-confirm" value="finish">终止任务</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog">
+      <h2 id="delete-title">删除此任务？</h2>
+      <p id="delete-description"></p>
+      <div class="dialog-actions">
+        <button class="button secondary" id="delete-cancel" value="cancel" autofocus>取消</button>
+        <button class="button destructive" id="delete-confirm" value="delete">删除任务</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="empty-trash-dialog" class="delete-dialog empty-trash-dialog" role="alertdialog" aria-modal="true" aria-labelledby="empty-trash-title" aria-describedby="empty-trash-description"><form method="dialog"><h2 id="empty-trash-title">清空回收站？</h2><p id="empty-trash-description"></p><div class="dialog-actions"><button class="button secondary" id="empty-trash-cancel" value="cancel" autofocus>取消</button><button class="button destructive" id="empty-trash-confirm" value="empty">清空回收站</button></div></form></dialog>
+  <dialog id="model-delete-dialog" class="delete-dialog model-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="model-delete-title" aria-describedby="model-delete-name model-delete-description">
+    <form method="dialog">
+      <h2 id="model-delete-title">删除此模型配置？</h2>
+      <p id="model-delete-name" class="model-delete-name"></p>
+      <p id="model-delete-description">使用此 AI 的任务需重新选择模型、测试连接和试改。阅卷记录会保留。</p>
+      <div class="dialog-actions">
+        <button class="button secondary" id="model-delete-cancel" value="cancel" autofocus>取消</button>
+        <button class="button destructive" id="model-delete-confirm" value="delete">删除配置</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="test-dialog" class="test-dialog" aria-labelledby="test-dialog-title"><header><h2 id="test-dialog-title">测试阅卷AI</h2><button type="button" class="button secondary icon-button" id="close-test-dialog" aria-label="关闭连接测试"><img class="ui-icon" src="icons/ui/x.svg" width="18" height="18" alt="" aria-hidden="true"></button></header><div id="test-dialog-feed" role="log" aria-live="polite"></div></dialog>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

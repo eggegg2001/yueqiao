@@ -1,0 +1,63 @@
+:root {
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --motion-press: 120ms;
+  --motion-enter: 250ms;
+  --motion-exit: 180ms;
+}
+
+/* Keep native dialog focus, Escape, close events and API cancellation immediate.
+   Discrete display/overlay transitions retain only its visual exit in the top layer. */
+dialog {
+  opacity: 0;
+  transform: translateY(6px) scale(.96);
+  transform-origin: center;
+  transition: opacity var(--motion-exit) var(--ease-out),
+    transform var(--motion-exit) var(--ease-out),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition-duration: var(--motion-enter);
+}
+dialog::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-out),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-enter); }
+@starting-style {
+  dialog[open] { opacity: 0; transform: translateY(6px) scale(.96); }
+  dialog[open]::backdrop { opacity: 0; }
+}
+
+.button,.runtime-tabs button,.saved-ai-choice,.remove-ai {
+  transition: transform var(--motion-press) var(--ease-out),
+    background-color var(--motion-press) ease,
+    border-color var(--motion-press) ease;
+}
+.button:active:not(:disabled),.runtime-tabs button:active,.saved-ai-choice:active,.remove-ai:active {
+  transform: scale(.97);
+}
+
+#toast {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 160ms var(--ease-out),transform 160ms var(--ease-out);
+}
+#toast[hidden] { opacity: 0; transform: translateY(-6px); }
+#toast.toast-exiting { opacity:0; transform:translateY(-6px); }
+@starting-style { #toast:not([hidden]) { opacity: 0; transform: translateY(-6px); } }
+#toast.toast-saved { transform:translateX(0); transition:opacity var(--motion-exit) var(--ease-out),transform var(--motion-exit) var(--ease-out); }
+#toast.toast-saved[hidden],#toast.toast-saved.toast-exiting { opacity:0; transform:translateX(calc(100% + 12px)); }
+@starting-style { #toast.toast-saved:not([hidden]) { opacity:0; transform:translateX(calc(100% + 12px)); } }
+
+@media(prefers-reduced-motion:reduce) {
+  dialog,dialog[open],#toast,#toast[hidden],#toast.toast-saved,#toast.toast-saved[hidden],#toast.toast-saved.toast-exiting { transform:none; }
+  dialog,dialog::backdrop,#toast,#toast.toast-saved { transition-duration:0ms; }
+  .button:active:not(:disabled),.runtime-tabs button:active,.saved-ai-choice:active,.remove-ai:active { transform:none; }
+}
+[data-reduce-motion="true"] dialog,[data-reduce-motion="true"] #toast,[data-reduce-motion="true"] #toast.toast-saved { transform:none; transition:none; }

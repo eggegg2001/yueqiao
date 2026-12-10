@@ -1,0 +1,117 @@
+import { DEFAULT_CONFIG, apiUrl, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError } from './core.js';
+import { resolveModelConfig, ocrConfig } from './models.js';
+import {abortable} from './async.js';
+import {readJSONResponse} from './read-json.js';
+
+async function httpError(response,config,signal,action='模型接口',purpose='chat') {
+  const status=response.status;
+  let serviceCode='';
+  // Read only a bounded machine code. Provider messages may echo credentials,
+  // prompts or student answers and must never enter the task/developer logs.
+  if(status!==402 && (response.body?.getReader || typeof response.json==='function')){
+    try{
+      const data=await readJSONResponse(response,AbortSignal.any([signal,AbortSignal.timeout(1500)]),16*1024),code=data?.error?.code;
+      if(typeof code==='string' && /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(code) && !/sk-|Bearer/i.test(code) && (!config.apiKey || !code.includes(config.apiKey)))serviceCode=code;
+    }catch{}
+  }
+  signal.throwIfAborted();
+  const hint=status===402
+    ? '账户余额不足或需要付费。请前往当前模型服务商平台检查余额并预充值，到账后重试。'
+    : status===401 || status===403 ? '请检查 Key 与访问权限。'
+    : status===429 ? '请求过于频繁或额度不足，请稍后再试。'
+    : status===404 ? '请检查 API 访问地址、模型 ID 或接入点 ID。'
+    : status===400 ? '请求格式或参数不被支持，请确认访问地址与接口格式一致。'
+    : '请检查模型 ID、图片支持与服务状态。';
+  const doubao=config.provider==='doubao'&&status!==402?' 豆包请核对火山方舟的 API Key、地域及已开通模型，也可填写控制台提供的 ep- 接入点 ID。':'';
+  const safe=value=>String(value).split(config.apiKey||'\u0000').join('***');
+  return Object.assign(new Error(`${action}返回 HTTP ${status}${serviceCode?`（${serviceCode}）`:''}。${hint}${doubao}\n请求地址：${safe(apiUrl(config,purpose))}\n模型：${safe(config.model)}`),{code:'MODEL_HTTP_ERROR',status,serviceCode});
+}
+
+export async function request(config, image, prompt, signal, options = {}) {
+  const startedAt=performance.now();
+  config=resolveModelConfig(config);
+  const native = config.provider === 'ollama';
+  const responses=!native && new URL(apiUrl(config)).pathname.endsWith('/responses');
+  const content = image ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image.dataUrl } }] : prompt;
+  const body = native
+    ? { model: config.model, stream: false, messages: [{ role: 'user', content: prompt, ...(image ? { images: [image.dataUrl.split(',')[1]] } : {}) }] }
+    : responses?{model:config.model,stream:false,input:[{role:'user',content:image?[{type:'input_text',text:prompt},{type:'input_image',image_url:image.dataUrl}]:prompt}],store:false}
+    : { model: config.model, stream: false, messages: [{ role: 'user', content }] };
+  if(options.system){if(responses)body.instructions=options.system;else body.messages.unshift({role:'system',content:options.system});}
+  if(options.maxTokens){if(native)body.options={num_predict:options.maxTokens};else body[responses?'max_output_tokens':'max_tokens']=options.maxTokens;}
+  // Ark Responses defaults to thinking. A 64-token greeting test must not
+  // exhaust its output budget on reasoning before it can answer the greeting.
+  if(responses && config.provider==='doubao' && options.connectionTest)body.thinking={type:'disabled'};
+  const timeout = AbortSignal.timeout(Number(config.requestTimeout || 240) * 1000);
+  const combined = AbortSignal.any([signal, timeout]);
+  let response,data;
+  try {
+    response = await abortable(()=>fetch(apiUrl(config), { method: 'POST', signal: combined, credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}) }, body: JSON.stringify(body) }),combined);
+    if(!response.ok)throw await httpError(response,config,combined);
+    if(response.ok){
+      try{data=await readJSONResponse(response,combined);}
+      catch(error){if(combined.aborted||error.code==='RESPONSE_TOO_LARGE')throw error;throw new Error('模型接口未返回有效 JSON，请检查服务地址和接口格式');}
+    }
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    if (timeout.aborted) throw new Error(`模型请求超过 ${config.requestTimeout} 秒，请暂停后重试或调整超时`);
+    if(error.code==='MODEL_HTTP_ERROR'||error.code==='RESPONSE_TOO_LARGE'||error.message==='模型接口未返回有效 JSON，请检查服务地址和接口格式')throw error;
+    throw new Error('无法连接模型服务，请检查 API 地址、网络和服务是否允许扩展访问');
+  }
+  if(responses && ['incomplete','failed','cancelled','queued','in_progress'].includes(data.status))throw new Error(data.status==='incomplete'?'模型回复未完成，可能达到输出限制；未采用不完整结果。':'Responses 接口未返回已完成的回复，请检查服务状态。');
+  let text = native ? data.message?.content : responses ? (typeof data.output_text==='string'?data.output_text:(Array.isArray(data.output)?data.output:[]).filter(item=>item.type==='message'&&item.role==='assistant').flatMap(item=>Array.isArray(item.content)?item.content:[]).filter(part=>part.type==='output_text').map(part=>part.text||'').join('')) : data.choices?.[0]?.message?.content;
+  if (Array.isArray(text)) text = text.map(part => part.text || '').join('');
+  if (typeof text !== 'string' || !text.trim()) throw new Error('模型接口没有返回可读取的回答');
+  return { text, httpStatus:response.status, elapsedMs:Math.round(performance.now()-startedAt), usage: data.usage || (native ? { prompt_tokens: data.prompt_eval_count, completion_tokens: data.eval_count } : null) };
+}
+
+export async function grade(config, image, signal, onRound = () => {}, onResponse = () => {}) {
+  config={...DEFAULT_CONFIG,...config};
+  validateModelSettings(config,true);
+  let studentText=null;
+  const exchange=async(round,prompt,meta)=>{
+    signal.throwIfAborted();
+    await onRound(round,prompt,meta);
+    const response=await request(meta.config,meta.image,prompt,signal);
+    signal.throwIfAborted();
+    await onResponse(round,response,meta);
+    return response;
+  };
+  if(config.gradingMode==='ocr') {
+    const response=await exchange(0,buildOcrPrompt(),{stage:'ocr',config:ocrConfig(config),image});
+    const value=jsonObjects(response.text).filter(v=>v && ('student_answer' in v || 'needs_review' in v)).at(-1);
+    if(value?.needs_review===true) throw new ManualReviewError(value.feedback || '无法可靠识别学生作答');
+    if(!value || typeof value.student_answer!=='string' || typeof value.needs_review!=='boolean' || typeof value.feedback!=='string' || !value.feedback.trim()) throw new Error('识别模型未返回有效的学生作答 JSON');
+    studentText=value.student_answer;
+  }
+  const scoringImage=config.gradingMode==='ocr'?null:image;
+  const checkTranscript=result=>{
+    if(studentText!==null && result.student_answer!==studentText) throw new Error('评分模型改写了 OCR 原文，已停止，请核对识别内容');
+    return result;
+  };
+  const results = [];
+  for (let round = 1; round <= Number(config.rounds); round++) {
+    const response=await exchange(round,buildPrompt(config,round,studentText),{stage:'grading',config,image:scoringImage});
+    let result={...checkTranscript(parseResult(response.text,config)),usage:response.usage};
+    if(config.reflectionEnabled) {
+      const reviewed=await exchange(round,buildReflectionPrompt(config,round,response.text,studentText),{stage:'reflection',config,image:scoringImage});
+      const final=checkTranscript(parseResult(reviewed.text,config));
+      if(!final.issues_with_previous_ai?.trim()) throw new Error('复评回复缺少有效的核对结论');
+      result={...final,usage:reviewed.usage,initial:result};
+    }
+    results.push(result);
+  }
+  return {...aggregateResults(results,config),...(studentText!==null?{ocrText:studentText}:{})};
+}
+
+export async function listModels(config,signal=new AbortController().signal) {
+  const combined=AbortSignal.any([signal,AbortSignal.timeout(Number(config.requestTimeout||240)*1000)]);
+  const response=await abortable(()=>fetch(apiUrl(config,'models'),{credentials:'omit',signal:combined,
+    headers:config.apiKey?{Authorization:`Bearer ${config.apiKey.trim()}`}:{}}),combined);
+  if(!response.ok) throw await httpError(response,config,combined,'读取模型列表失败，服务商接口','models');
+  const data=await readJSONResponse(response,combined);
+  const values=config.provider==='ollama'?data.models?.map(m=>m.name||m.model):data.data?.map(m=>m.id);
+  if(!Array.isArray(values)) throw new Error('服务没有返回兼容的模型列表，请手动填写模型 ID');
+  return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.slice(0,2000)))].slice(0,500);
+}

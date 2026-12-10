@@ -1,0 +1,15 @@
+import { readFile, readdir, access } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { CARDS } from '../extension/demo/cards.js';
+import {verifyExtension} from './check-release.mjs';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const extension=resolve(root,'extension');
+const manifest=JSON.parse(await readFile(resolve(extension,'manifest.json'),'utf8'));
+for(const name of [manifest.background.service_worker,manifest.side_panel.default_path,'images/grading-example.png','icons/yueqiao.svg',...Object.values(manifest.icons)]) await access(resolve(extension,name));
+for(const dir of [extension,resolve(extension,'lib'),resolve(extension,'demo')]) for(const file of await readdir(dir)) if(file.endsWith('.js'))execFileSync(process.execPath,['--check',resolve(dir,file)],{stdio:'inherit'});
+for (const file of ['demo/index.html','demo/demo.css','demo/demo.js','demo/cards.js','records.html','records.js','records.css','storage.html','storage.js','storage.css','lib/data-location.js','icons/ui/folder-open.svg','motion.css','lib/motion.js']) await access(resolve(extension,file));
+for (const card of CARDS) await access(resolve(extension,'demo',card.file));
+console.log('Manifest assets and JavaScript syntax: passed');
+await verifyExtension();

@@ -1,0 +1,17 @@
+dist/
+output/
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.log
+*.zip
+*.crx
+.playwright*/
+.DS_Store
+Thumbs.db

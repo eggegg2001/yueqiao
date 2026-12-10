@@ -1,0 +1,551 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { grade, request, listModels } from '../extension/lib/ai.js';
+import { MODEL_CATALOG } from '../extension/lib/model-catalog.js';
+import { modelsFor, imageCapable, ocrConfig, modelScope } from '../extension/lib/models.js';
+import {sourceSummary,consoleValue} from '../extension/lib/console.js';
+import {createLimiter,pageCommand} from '../extension/lib/async.js';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
+import {waitForStableImage,retryPageRead} from '../extension/lib/image-wait.js';
+import {readJSONResponse} from '../extension/lib/read-json.js';
+
+test('large model responses stop reading before retaining an unbounded response body',async()=>{
+  let cancelled=false;
+  const response=new Response(new ReadableStream({pull(controller){controller.enqueue(new Uint8Array(600));},cancel(){cancelled=true;}}));
+  await assert.rejects(readJSONResponse(response,new AbortController().signal,1000),/超过/);
+  assert.equal(cancelled,true);
+});
+
+test('grading concurrency is bounded and cancelled queued tasks release their place',async()=>{
+  const limiter=createLimiter(3),controllers=Array.from({length:12},()=>new AbortController());
+  let active=0,peak=0,finished=0;
+  const jobs=controllers.map(controller=>limiter.run(controller.signal,async()=>{active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,5));active--;finished++;}));
+  controllers[7].abort(new Error('cancel queued'));
+  const results=await Promise.allSettled(jobs);
+  assert.equal(peak,3);assert.equal(active,0);assert.equal(finished,11);assert.equal(results[7].status,'rejected');
+  await assert.rejects(limiter.run(controllers[7].signal,()=>{}),/cancel queued/);
+});
+
+test('a lost page read reconnects once with a fresh deadline and the same operation id',async()=>{
+ const deliveries=[],retries=[];let reconnects=0;
+ const response=await pageCommand({message:{type:'IMAGE_INFO'},timeoutMs:15,
+  send:m=>{deliveries.push(m);return deliveries.length===1?new Promise(()=>{}):Promise.resolve({ok:true,data:{src:'image'}});},
+  reconnect:async()=>{reconnects++;},onRetry:d=>retries.push(d)});
+ assert.equal(response.data.src,'image');assert.equal(reconnects,1);assert.equal(retries[0].timedOut,true);
+ assert.equal(deliveries.length,2);assert.equal(deliveries[0].operationId,deliveries[1].operationId);
+ assert.ok(deliveries[1].expiresAt>deliveries[0].expiresAt);
+});
+
+test('a stalled read and even a stalled reconnection are bounded',async()=>{
+ let sends=0;
+ await assert.rejects(pageCommand({message:{type:'CHECK_SCORE'},timeoutMs:10,
+  send:()=>{sends++;return new Promise(()=>{});},reconnect:()=>new Promise(()=>{})}),{code:'PAGE_RESPONSE_TIMEOUT'});
+ assert.equal(sends,1);
+});
+
+test('uncertain writes and submissions never repeat after a timeout or lost receipt',async()=>{
+ for(const type of ['FILL_SCORE','CLICK_SUBMIT']){
+  let sends=0,reconnects=0;
+  await assert.rejects(pageCommand({message:{type},timeoutMs:10,send:()=>{sends++;return new Promise(()=>{});},reconnect:async()=>{reconnects++;}}),{code:type==='CLICK_SUBMIT'?'SUBMIT_UNCERTAIN':'PAGE_RESPONSE_TIMEOUT'});
+  assert.equal(sends,1);assert.equal(reconnects,0);
+ }
+ let sends=0;
+ await assert.rejects(pageCommand({message:{type:'CLICK_SUBMIT'},send:()=>{sends++;throw Error('The message port closed before a response was received.');},reconnect:async()=>{throw Error('must not reconnect');}}),{code:'SUBMIT_UNCERTAIN'});
+ assert.equal(sends,1);
+});
+
+test('a missing receiver can recover an undelivered fill, but a closed port cannot replay it',async()=>{
+ let sends=0,reconnects=0;
+ const result=await pageCommand({message:{type:'FILL_SCORE'},send:async()=>{if(++sends===1)throw Error('Could not establish connection. Receiving end does not exist.');return {ok:true};},reconnect:async()=>{reconnects++;}});
+ assert.equal(result.ok,true);assert.equal(sends,2);assert.equal(reconnects,1);
+ await assert.rejects(pageCommand({message:{type:'FILL_SCORE'},send:async()=>{throw Error('The message port closed before a response was received.');},reconnect:async()=>{throw Error('must not reconnect');}}),/message port closed/);
+});
+
+test('pausing a pending page command cancels recovery immediately',async()=>{
+ const controller=new AbortController();let sends=0,reconnects=0;
+ const pending=pageCommand({message:{type:'READ_IMAGE'},signal:controller.signal,send:()=>{sends++;return new Promise(()=>{});},reconnect:async()=>{reconnects++;}});
+ await Promise.resolve();controller.abort(new Error('paused'));
+ await assert.rejects(pending,/paused/);assert.equal(sends,1);assert.equal(reconnects,0);
+});
+
+async function pageContentHarness(){
+ let listener,timers=0;
+ class Input{
+  constructor(){this.localName='input';this.disabled=false;this.readOnly=false;this._value='';this.events=[];this.listeners=[];this.focusCalls=0;this.blurCalls=0;}
+  get value(){return this._value;}set value(v){this._value=v;}
+  getAttribute(name){return name==='type'?'number':null;}
+  getBoundingClientRect(){return {width:100,height:30,toJSON:()=>({width:100,height:30})};}
+  focus(){this.focusCalls++;}blur(){this.blurCalls++;}addEventListener(type,fn){this.listeners.push([type,fn]);}dispatchEvent(e){this.events.push(e.type);for(const [type,fn]of this.listeners)if(type===e.type)fn(e);}
+ }
+ const input=new Input(),target={chain:['#score'],frameOrigin:'https://grading.test',tag:'input',inputType:'number',kind:'score'};
+ let selected=input,clicks=0;
+ const button={localName:'button',getAttribute:()=>null,getBoundingClientRect:()=>({width:100,height:30,toJSON:()=>({})}),click:()=>{clicks++;}};
+ const submitTarget={chain:['#submit'],frameOrigin:'https://grading.test',tag:'button',kind:'submit'};
+ runInNewContext(await readFile(new URL('../extension/content.js',import.meta.url),'utf8'),{
+  chrome:{runtime:{id:'content-test',onMessage:{addListener:fn=>{listener=fn;}}}},
+  crypto:globalThis.crypto,location:{origin:'https://grading.test',href:'https://grading.test/paper'},
+  document:{querySelectorAll:selector=>[selector==='#submit'?button:selected]},getComputedStyle:()=>({visibility:'visible',display:'block'}),
+  HTMLInputElement:Input,HTMLTextAreaElement:class{},Event,
+  // A throttled/frozen page never fires this timer. Filling must not depend on it.
+  setTimeout:()=>{timers++;return 1;},
+ });
+ return {input,target,submitTarget,clicks:()=>clicks,replace:()=>{selected=new Input();selected.value=input.value;},timers:()=>timers,send:message=>new Promise(resolve=>listener(message,{id:'content-test'},resolve))};
+}
+
+test('filling replies without any page timer; a separate read verifies the accepted value',async()=>{
+ const page=await pageContentHarness();
+ const response=await Promise.race([page.send({type:'FILL_SCORE',target:page.target,value:6,expiresAt:Date.now()+20000}),new Promise(resolve=>setTimeout(()=>resolve(null),100))]);
+ assert.equal(response?.ok,true);assert.equal(response.data.written,true);assert.equal(page.input.value,'6');assert.equal(page.timers(),0);
+ assert.deepEqual(page.input.events,['input','change']);
+ assert.equal(page.input.focusCalls,0);assert.equal(page.input.blurCalls,0);assert.equal(response.protocol,2);
+ const check=await page.send({type:'CHECK_SCORE',target:page.target,value:6,documentToken:response.data.documentToken});assert.equal(check.ok,true);
+ page.input.value='';
+ assert.equal((await page.send({type:'CHECK_SCORE',target:page.target,value:6,documentToken:response.data.documentToken})).ok,false);
+});
+
+async function filledPage(){
+ const page=await pageContentHarness();
+ const fill=await page.send({type:'FILL_SCORE',target:page.target,value:6});assert.equal(fill.ok,true);
+ const proof={target:page.target,value:6,writeId:fill.data.writeId,documentToken:fill.data.documentToken};
+ const checked=await page.send({type:'CHECK_SCORE',...proof});assert.equal(checked.ok,true);
+ return {page,proof:{...proof,...checked.data},click:overrides=>page.send({type:'CLICK_SUBMIT',target:page.submitTarget,documentToken:fill.data.documentToken,scoreChecks:[{...proof,...checked.data}],...overrides})};
+}
+
+test('the final synchronous submit guard rejects empty and changed scores even after an earlier successful check',async()=>{
+ for(const value of ['', '5']){
+  const {page,click}=await filledPage();page.input.value=value;
+  const response=await click();assert.equal(response.ok,false);assert.equal(response.clickAttempted,false);assert.equal(page.clicks(),0);assert.match(response.error,/分数为空或发生变化/);
+ }
+});
+
+test('replacement inputs and trusted user edits invalidate the write proof even when the numeric score is identical',async()=>{
+ for(const change of [p=>p.replace(),p=>p.input.dispatchEvent({type:'input',isTrusted:true})]){
+  const {page,click}=await filledPage();change(page);
+  const response=await click();assert.equal(response.ok,false);assert.equal(response.clickAttempted,false);assert.equal(page.clicks(),0);
+ }
+});
+
+test('only current write proofs allow one click and input listeners do not accumulate per paper',async()=>{
+ const {page,click,proof}=await filledPage();assert.equal((await click()).ok,true);assert.equal(page.clicks(),1);
+ const second=await page.send({type:'FILL_SCORE',target:page.target,value:6});assert.notEqual(second.data.writeId,proof.writeId);
+ assert.equal(page.input.listeners.length,1);
+ assert.equal((await click()).ok,false);assert.equal(page.clicks(),1);
+});
+
+test('missing, expired and stale-frame submit proofs are rejected without clicking',async()=>{
+ const {page,click,proof}=await filledPage();
+ for(const checks of [[],[{...proof,frameId:1,checkedAt:Date.now()-2100}],[{...proof,documentToken:'old-document'}]]){
+  const response=await click({scoreChecks:checks});assert.equal(response.ok,false);assert.equal(response.clickAttempted,false);
+ }
+ assert.equal(page.clicks(),0);
+});
+
+test('expired page writes and stale document commands cannot fill or submit after thawing',async()=>{
+ const page=await pageContentHarness();
+ for(const type of ['FILL_SCORE','CLICK_SUBMIT']){
+  const expired=await page.send({type,target:page.target,value:6,expiresAt:Date.now()-1});
+  assert.equal(expired.ok,false);assert.match(expired.error,/过期/);
+  const stale=await page.send({type,target:page.target,value:6,documentToken:'previous-document'});
+  assert.equal(stale.ok,false);assert.match(stale.error,/已刷新/);
+ }
+ assert.equal(page.input.value,'');assert.deepEqual(page.input.events,[]);
+});
+
+function imageWaitHarness({timeoutMs=30000,probe=()=>({documentToken:'doc',imageVersion:'1',width:700,height:350}),read=()=>({hash:'old',documentToken:'doc',imageVersion:'1'}),seen=hash=>hash==='old'}={}){
+ let clock=0,reads=0,polls=0;const reports=[],controller=new AbortController();
+ return {reports,controller,get reads(){return reads;},get polls(){return polls;},get time(){return clock;},run:()=>waitForStableImage({timeoutMs,now:()=>clock,signal:controller.signal,
+  wait:async ms=>{clock+=ms;},probe:async()=>{polls++;return probe(clock);},read:async()=>{reads++;return read(clock,reads);},seen,report:async status=>reports.push(status)})};
+}
+
+test('unchanged submitted images use lightweight polling and bounded fifteen-second full rereads',async()=>{
+ const h=imageWaitHarness();await assert.rejects(h.run(),/当前图片与已处理答卷相同/);
+ assert.equal(h.polls,25);assert.equal(h.reads,2);assert.ok(h.reports.length<=4);
+});
+
+test('a same-URL image load revision triggers acquisition immediately, followed by two matching reads',async()=>{
+ const h=imageWaitHarness({probe:t=>({documentToken:'doc',imageVersion:t<2400?'1':'2',width:700,height:350}),
+  read:t=>({hash:t<2400?'old':'new',documentToken:'doc',imageVersion:t<2400?'1':'2'})});
+ const result=await h.run();assert.equal(result.hash,'new');assert.equal(h.reads,3);assert.equal(h.time,3050);
+ assert.equal(h.reports.at(-1).reason,'stable');
+});
+
+test('only the accepted second read retains full image data and cancellation performs no acquisition',async()=>{
+ const retains=[],controller=new AbortController();
+ const run=()=>waitForStableImage({signal:controller.signal,probe:async()=>({documentToken:'doc',imageVersion:'1'}),
+  read:async retainData=>{retains.push(retainData);return {hash:'new',documentToken:'doc',imageVersion:'1',...(retainData?{dataUrl:'original-image'}:{})};},seen:async()=>false,wait:async()=>{}});
+ assert.equal((await run()).dataUrl,'original-image');assert.deepEqual(retains,[false,true]);
+ controller.abort(new Error('paused'));await assert.rejects(run(),/paused/);assert.equal(retains.length,2);
+});
+
+test('same-URL platforms without load events still reread contents instead of caching an old answer forever',async()=>{
+ const h=imageWaitHarness({read:t=>({hash:t<2400?'old':'new',documentToken:'doc',imageVersion:'1'})});
+ assert.equal((await h.run()).hash,'new');assert.equal(h.time,16250);assert.equal(h.reads,3);
+});
+
+test('changing bytes never pass stability, and refresh/invalid selectors surface their actual reason',async()=>{
+ const changing=imageWaitHarness({timeoutMs:4000,read:(_t,n)=>({hash:'hash-'+n,documentToken:'doc',imageVersion:'1'}),seen:()=>false});
+ await assert.rejects(changing.run(),/图片内容仍在变化/);
+ const invalid=imageWaitHarness({probe:()=>{throw Error('DOM 定位已失效或不唯一，请暂停任务并重新选择');}});
+ await assert.rejects(invalid.run(),/定位已失效/);assert.ok(invalid.polls<10);assert.equal(invalid.reads,0);assert.equal(invalid.time,30000);
+ const unresponsive=imageWaitHarness({probe:()=>{throw Object.assign(Error('自动重连后仍超时'),{code:'PAGE_RESPONSE_TIMEOUT'});}});
+ await assert.rejects(unresponsive.run(),/仍超时/);assert.ok(unresponsive.polls>1);assert.equal(unresponsive.time,30000);
+});
+
+test('a delayed replacement node or frozen receiver can recover after the old two-minute deadline',async()=>{
+ const h=imageWaitHarness({timeoutMs:600000,probe:t=>{
+  if(t<10000)throw Object.assign(Error('页面超时'),{code:'PAGE_RESPONSE_TIMEOUT'});
+  if(t<180000)throw Error('DOM 定位已失效或不唯一，请暂停任务并重新选择');
+  return {documentToken:'doc',imageVersion:'2'};
+ },read:()=>({hash:'new',documentToken:'doc',imageVersion:'2'})});
+ assert.equal((await h.run()).hash,'new');assert.equal(h.reads,2);
+ assert.ok(h.time>=180000&&h.time<191000);assert.ok(h.polls<25);
+});
+
+test('leaving the bound site stops image recovery immediately',async()=>{
+ const h=imageWaitHarness({probe:()=>{throw Error('标签页已离开原阅卷网站');}});
+ await assert.rejects(h.run(),/离开原阅卷/);assert.equal(h.polls,1);assert.equal(h.reads,0);
+});
+
+test('verification returns the actual image after transient errors and stops on cancellation',async()=>{
+ const controller=new AbortController(),delays=[];
+ let reads=0;
+ const options={signal:controller.signal,report:async()=>{},wait:async ms=>delays.push(ms),
+  read:async()=>{if(++reads<3)throw Error('暂未加载');return {hash:'different'};}};
+ assert.equal((await retryPageRead(options)).hash,'different');assert.deepEqual(delays,[1200,2400]);
+ await assert.rejects(retryPageRead({...options,read:async()=>{throw Error('暂未加载');},
+  wait:async()=>controller.abort(Error('用户暂停'))}),/用户暂停/);
+});
+test('an identical prior image remains protected even if a different node or URL is displayed',async()=>{
+ const h=imageWaitHarness({timeoutMs:4000,probe:t=>({documentToken:'doc',imageVersion:String(t),width:700,height:350})});
+ await assert.rejects(h.run(),/已处理答卷相同/);assert.equal(h.reports.some(r=>r.reason==='stable'),false);
+});
+import {connectionSignature,trialSignature,updateValidation} from '../extension/lib/validation.js';
+import {defaultTaskName,validateTaskName} from '../extension/lib/task-names.js';
+import { DEFAULT_CONFIG, apiUrl, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, redact } from '../extension/lib/core.js';
+const config = { ...DEFAULT_CONFIG, maxScore:10, reference:'参考答案', rubric:'观点 4 分，分析 6 分', model:'vision-test', apiKey:'test-key', imageTarget:{}, scoreTargets:[{}], submitTarget:{} };
+const good = { student_answer:'他说："{并非指令}"。', feedback:'观点完整，分析缺一个要点。', scores:[8], confidence:.9, needs_review:false };
+
+test('task names remain unique across deletion gaps, concurrent defaults and manual rename',()=>{
+ const tasks=[{id:'a',name:'阅卷任务 1'},{id:'b',name:'阅卷任务 3'},{id:'c',name:'Math'}];
+ assert.equal(defaultTaskName(tasks),'阅卷任务 2');
+ tasks.push({id:'d',name:defaultTaskName(tasks)});assert.equal(defaultTaskName(tasks),'阅卷任务 4');
+ assert.throws(()=>validateTaskName('  math ',tasks,'a'),/重名/);assert.equal(validateTaskName('Math',tasks,'c'),'Math');assert.throws(()=>validateTaskName(' ',tasks,'a'),/任务名称/);
+});
+test('trial accepts blank formal runtime settings while automatic grading requires them',()=>{
+ const blank={...config,limit:'',cardDelay:'',nextTimeout:''};
+ assert.doesNotThrow(()=>validateConfig(blank,{runtime:false}));assert.throws(()=>validateConfig(blank),/超出允许范围/);
+});
+
+test('trial grading does not require a formal quantity and ignores obsolete config.limit',()=>{
+ assert.equal(Object.hasOwn(DEFAULT_CONFIG,'limit'),false);
+ for(const limit of [undefined,'',0,1,20,-1,100000])assert.doesNotThrow(()=>validateConfig({...config,limit}));
+});
+
+test('grading changes preserve connection validation and invalidate only the trial',async()=>{
+ const connection=await connectionSignature(config),trial=await trialSignature(config);
+ for(const patch of [{reference:'新答案'},{rubric:'新评分标准'},{maxScore:6.5},{material:'新材料'},{rounds:2},{imageTarget:{chain:['img']}}]){
+  const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
+  await updateValidation(task,{...config,...patch});assert.ok(task.keyTest);assert.equal(task.trial,null);
+ }
+});
+test('runtime and UI changes retain both validation results',async()=>{
+ const connection=await connectionSignature(config),trial=await trialSignature(config);
+ for(const patch of [{limit:200,cardDelay:3,nextTimeout:90},{requestTimeout:180},{modelScope:'network',keyVersion:'new-version'},{ocrModel:'unused-ocr-model',ocrApiKey:'unused-key'},{step:1,rounding:'up'}]){
+  const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
+  await updateValidation(task,{...config,...patch});assert.ok(task.keyTest);assert.ok(task.trial);assert.equal(task.status,'ready');
+ }
+});
+test('actual connection and active OCR changes invalidate validation including replaced credentials',async()=>{
+ const connection=await connectionSignature(config),trial=await trialSignature(config);
+ for(const patch of [{apiKey:'replacement-key'},{model:'different-model'},{baseUrl:'https://other.test/v1'},{provider:'custom'},{gradingMode:'ocr'}]){
+  const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
+  await updateValidation(task,{...config,...patch});assert.equal(task.keyTest,null);assert.equal(task.trial,null);
+ }
+ const ocr={...config,gradingMode:'ocr',ocrApiKey:'one-key'};
+ assert.notEqual(await connectionSignature(ocr),await connectionSignature({...ocr,ocrApiKey:'another-key'}));
+ assert.equal(await connectionSignature(config),await connectionSignature({...config,baseUrl:config.baseUrl+'/chat/completions/'}));
+});
+
+test('extracts the final complete JSON without breaking escaped quotes or braces', () => {
+  const response = '说明：'+JSON.stringify({ ...good, scores:[7] })+'\n终稿：'+JSON.stringify(good);
+  assert.equal(jsonObjects(response).length,2);
+  assert.deepEqual(parseResult(response, config).scores,[8]);
+  const escaped = { feedback:'a " } still string', scores:[8] };
+  assert.deepEqual(jsonObjects(JSON.stringify(escaped)),[escaped]);
+});
+test('does not fall back to an earlier valid score when the final result is invalid', () => {
+  assert.throws(() => parseResult(JSON.stringify(good)+JSON.stringify({ ...good, scores:[11] }), config),/范围/);
+  assert.throws(() => parseResult('{"scores":[8]', config), /完整/);
+  assert.throws(() => parseResult(JSON.stringify({ ...good, needs_review:true }), config),{code:'MANUAL_REVIEW_REQUIRED'});
+  assert.throws(() => parseResult(JSON.stringify({ ...good, needs_review:'true' }), config),/needs_review/);
+});
+test('requires numeric score values, correct count and total while accepting decimal scores', () => {
+  assert.throws(() => validateScores(['8'],config),/无效/);
+  assert.throws(() => validateScores([NaN],config),/无效/);
+  assert.throws(() => validateScores([8,1],config),/数量/);
+  assert.deepEqual(validateScores([7.5],config),[7.5]);
+  assert.deepEqual(validateScores([7.3],{ ...config, step:1 }),[7.3]);
+  assert.deepEqual(parseResult(JSON.stringify({...good,scores:[5.5]}),{...config,step:1}).scores,[5.5]);
+  assert.throws(() => validateScores([-0.5],config),/范围/);
+  assert.throws(() => validateScores([Infinity],config),/无效/);
+  assert.throws(() => validateScores([6,5],{ ...config, scoreTargets:[{},{}] }),/总分/);
+  assert.throws(() => parseResult(JSON.stringify({ ...good, confidence:'0.8' }),config),/confidence/);
+});
+
+test('grading and reflection propagate manual-review alerts without grading further rounds',async()=>{
+  const original=globalThis.fetch;
+  try{
+    for(const reflectionEnabled of [false,true]){
+      let calls=0;
+      globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify(reflectionEnabled&&calls===1?good:{...good,needs_review:true,feedback:'图片模糊，请人工核对'})}}]});};
+      await assert.rejects(grade({...config,rounds:3,reflectionEnabled},{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
+      assert.equal(calls,reflectionEnabled?2:1);
+    }
+  }finally{globalThis.fetch=original;}
+});
+test('independent round averaging preserves decimals and still checks excess totals', () => {
+  const c = { ...config, maxScore:1, scoreTargets:[{},{}] };
+  assert.deepEqual(aggregateResults([{ ...good,scores:[1,0] },{ ...good,scores:[0,1] }],c).scores,[.5,.5]);
+  assert.throws(() => aggregateResults([{ ...good,scores:[1,1] },{ ...good,scores:[1,1] }],c),/总分/);
+  assert.deepEqual(aggregateResults([{ ...good,scores:[7] },{ ...good,scores:[8] }],config).scores,[7.5]);
+});
+test('normalizes API endpoints and rejects credential-bearing or non-http URLs', () => {
+  assert.equal(apiUrl(config),'https://api.deepseek.com/chat/completions');
+  assert.equal(apiUrl({ ...config,baseUrl:'https://example.com/v1/chat/completions/' }),'https://example.com/v1/chat/completions');
+  assert.equal(apiUrl({ ...config,provider:'ollama',baseUrl:'http://127.0.0.1:11434' }),'http://127.0.0.1:11434/api/chat');
+  assert.equal(apiUrl({...config,provider:'doubao',baseUrl:'https://ark.cn-beijing.volces.com/api/v3/responses/'}),'https://ark.cn-beijing.volces.com/api/v3/responses');
+  assert.equal(apiUrl({...config,baseUrl:'https://gateway.test/v3/responses'},'models'),'https://gateway.test/v3/models');
+  assert.equal(apiUrl({...config,baseUrl:'https://gateway.test/v3/models'}),'https://gateway.test/v3/chat/completions');
+  assert.equal(apiUrl({...config,provider:'spark',model:'xf-spark-x2-flash',baseUrl:'https://gateway.test/v3/responses'}),'https://gateway.test/v3/responses');
+  for (const baseUrl of ['file:///tmp','https://user:pass@example.com','https://x.com?key=abc']) assert.throws(() => apiUrl({ ...config,baseUrl }));
+});
+
+test('Responses uses input_text/input_image and reads final assistant output without reasoning or tool calls',async()=>{
+ const original=globalThis.fetch,requests=[];
+ const c={...config,provider:'doubao',baseUrl:'https://ark.cn-beijing.volces.com/api/v3/responses',model:'doubao-seed-2-1-lite-260915'};
+ try{
+  globalThis.fetch=async(url,options)=>{requests.push({url,options,body:JSON.parse(options.body)});return Response.json({status:'completed',output:[{type:'reasoning',summary:[{text:'private reasoning'}]},{type:'web_search_call'},{type:'message',role:'assistant',content:[{type:'output_text',text:'你好'}]}],usage:{output_tokens:2}});};
+  const response=await request(c,null,'hi',new AbortController().signal,{system:'只回复你好',maxTokens:64,connectionTest:true});
+  assert.equal(response.text,'你好');assert.equal(response.usage.output_tokens,2);
+  assert.equal(requests[0].url,c.baseUrl);assert.equal(requests[0].options.headers.Authorization,`Bearer ${c.apiKey}`);
+  assert.deepEqual(requests[0].body,{model:c.model,stream:false,input:[{role:'user',content:'hi'}],store:false,instructions:'只回复你好',max_output_tokens:64,thinking:{type:'disabled'}});
+  await request(c,{dataUrl:'data:image/png;base64,dGVzdA=='},'评分',new AbortController().signal);
+  assert.deepEqual(requests[1].body.input[0].content,[{type:'input_text',text:'评分'},{type:'input_image',image_url:'data:image/png;base64,dGVzdA=='}]);
+  assert.equal('thinking' in requests[1].body,false);assert.equal('tools' in requests[1].body,false);assert.equal('messages' in requests[1].body,false);
+ }finally{globalThis.fetch=original;}
+});
+
+test('Responses grading, OCR and reflection share the real pipeline and incomplete answers cannot submit a partial score',async()=>{
+ const original=globalThis.fetch,requests=[];const c={...config,provider:'doubao',baseUrl:'https://ark.cn-beijing.volces.com/api/v3/responses',model:'doubao-seed-2-1-lite-260915',gradingMode:'ocr',ocrProvider:'doubao',ocrBaseUrl:'https://ark.cn-beijing.volces.com/api/v3/responses',ocrModel:'ep-ocr-test',ocrApiKey:'ocr-secret',rounds:1,reflectionEnabled:true};
+ try{
+  globalThis.fetch=async(url,options)=>{const body=JSON.parse(options.body);requests.push(body);const result=body.model==='ep-ocr-test'?{student_answer:'13千米',feedback:'识别完成',needs_review:false}:{scores:[6],student_answer:'13千米',feedback:'正确',confidence:.98,needs_review:false,issues_with_previous_ai:'维持评分'};return Response.json({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify(result)}]}]});};
+  const result=await grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal);assert.deepEqual(result.scores,[6]);assert.equal(requests.length,3);assert.equal(requests[0].input[0].content[1].type,'input_image');assert.equal(typeof requests[1].input[0].content,'string');
+  globalThis.fetch=async()=>Response.json({status:'incomplete',output_text:'{"scores":[6]}'});
+  await assert.rejects(request(c,null,'hi',new AbortController().signal),/回复未完成/);
+ }finally{globalThis.fetch=original;}
+});
+
+test('HTTP errors expose the exact endpoint and bounded service code while discarding provider message bodies',async()=>{
+ const original=globalThis.fetch,c={...config,provider:'doubao',baseUrl:'https://gateway.test/v3/responses',model:'ep-my-model'};let calls=0;
+ try{
+  globalThis.fetch=async()=>{calls++;return Response.json({error:{code:'InvalidEndpointOrModel.NotFound',message:`SECRET-STUDENT-ANSWER Bearer ${c.apiKey}`}}, {status:404});};
+  await assert.rejects(request(c,null,'hi',new AbortController().signal),e=>{assert.match(e.message,/HTTP 404.*InvalidEndpointOrModel.NotFound/);assert.ok(e.message.includes(c.baseUrl));assert.match(e.message,/ep-my-model/);assert.doesNotMatch(e.message,/SECRET-STUDENT-ANSWER|Bearer|test-key/);return true;});assert.equal(calls,1);
+  await assert.rejects(listModels(c),e=>e.message.includes('https://gateway.test/v3/models'));
+  globalThis.fetch=async()=>new Response('not JSON; secret data',{status:404});
+  await assert.rejects(request(c,null,'hi',new AbortController().signal),e=>e.message.includes('HTTP 404')&&!e.message.includes('secret data'));
+ }finally{globalThis.fetch=original;}
+});
+test('validates scoring configuration and includes teacher rubric and matching score count', () => {
+  validateConfig(config);
+  assert.throws(() => validateConfig({ ...config,reference:'' }),/参考答案/);
+  assert.throws(() => validateConfig({ ...config,scoreTargets:[{},{}] }),/只能选择一个/);
+  validateConfig({ ...config,maxScore:6.5,step:3 });
+  for (const maxScore of [0,-1,NaN,Infinity]) assert.throws(() => validateConfig({ ...config,maxScore }),/满分/);
+  assert.throws(() => validateConfig({ ...config,rounds:4 }),/每题评分次数/);
+  const prompt = buildPrompt({ ...config,scoreTargets:[{},{}] },2);
+  assert.match(prompt,/打分框共 2 个/); assert.match(prompt,/第 2 次独立评分/); assert.ok(prompt.includes(config.rubric));
+  assert.match(prompt,/needs_review/);
+  assert.doesNotMatch(prompt,/整数倍|步长|undefined/);
+  assert.match(prompt,/允许小数分/);
+});
+test('redacts API keys from error messages', () => {
+  assert.equal(redact('error private-key value','private-key'),'error *** value');
+  assert.ok(!redact('Bearer secret-long-key sk-longsecretkey').includes('secret-long-key'));
+});
+
+test('HTTP 402 guides prepayment for connection, grading and discovery without leaking response content or retrying',async()=>{
+  const originalFetch=globalThis.fetch;let calls=0,bodyReads=0;
+  try{
+    globalThis.fetch=async()=>{
+      calls++;
+      return {ok:false,status:402,json(){bodyReads++;throw Error('private provider payload');},text(){bodyReads++;return 'private provider payload';}};
+    };
+    const check=error=>{
+      assert.match(error.message,/HTTP 402/);
+      assert.match(error.message,/余额/);
+      assert.match(error.message,/服务商平台.*预充值.*重试/);
+      assert.doesNotMatch(error.message,/private provider payload|test-key/);
+      return true;
+    };
+    await assert.rejects(request(config,null,'hi',new AbortController().signal),check);
+    await assert.rejects(grade({...config,rounds:3},{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),check);
+    await assert.rejects(listModels(config),check);
+    assert.equal(calls,3);assert.equal(bodyReads,0);
+    for(const [status,pattern]of [[401,/Key 与访问权限/],[429,/请求过于频繁/]]){
+      globalThis.fetch=async()=>({ok:false,status});
+      await assert.rejects(request(config,null,'hi',new AbortController().signal),error=>pattern.test(error.message)&&!error.message.includes('预充值'));
+    }
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('conversation callbacks expose each actual request and reply without adding API calls', async () => {
+  const originalFetch = globalThis.fetch, events = [];
+  let requests = 0;
+  try {
+    globalThis.fetch = async (url, options) => {
+      requests++; const body = JSON.parse(options.body);
+      events.push(['request',body.messages[0].content[0].text]);
+      return new Response(JSON.stringify({ choices:[{ message:{ content:JSON.stringify(good) } }] }), { status:200,headers:{'Content-Type':'application/json'} });
+    };
+    const result = await grade({ ...config, rounds:2 }, { dataUrl:'data:image/png;base64,dGVzdA==' }, new AbortController().signal,
+      (round,prompt) => events.push(['sending',prompt]), (round,response) => events.push(['reply',response.text]));
+    assert.equal(requests,2);assert.equal(result.needs_review,false);
+    assert.deepEqual(events.map(event=>event[0]),['sending','request','reply','sending','request','reply']);
+    assert.equal(events[0][1],events[1][1]);assert.deepEqual(JSON.parse(events[2][1]),good);
+    let observed;
+    globalThis.fetch = async () => { requests++;return new Response(JSON.stringify({ choices:[{ message:{content:'无效评分'} }] })); };
+    await assert.rejects(grade(config,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal,()=>{},(round,response)=>{observed=response.text;}),/完整/);
+    assert.equal(observed,'无效评分');assert.equal(requests,3);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('request timeout covers unresponsive fetch and JSON body; cancellation stops waiting for body',async()=>{
+ const originalFetch=globalThis.fetch,hold=setInterval(()=>{},1000);
+ try{
+  for(const stage of ['headers','body']){
+   globalThis.fetch=async()=>stage==='headers'?new Promise(()=>{}):{ok:true,json:()=>new Promise(()=>{})};
+   await assert.rejects(request({...config,requestTimeout:.02},null,'hi',new AbortController().signal),/超过/);
+  }
+  const controller=new AbortController();
+  const pending=request(config,null,'hi',controller.signal);
+  setTimeout(()=>controller.abort(new Error('测试暂停')),10);
+  await assert.rejects(pending,/测试暂停/);
+  globalThis.fetch=async()=>new Response('<html>错误页面</html>');
+  await assert.rejects(request(config,null,'hi',new AbortController().signal),/有效 JSON/);
+ }finally{globalThis.fetch=originalFetch;clearInterval(hold);}
+});
+
+test('bundled catalogue contains only protocol facts and new tasks default to DeepSeek',()=>{
+ assert.equal(DEFAULT_CONFIG.provider,'deepseek');assert.equal(DEFAULT_CONFIG.baseUrl,'https://api.deepseek.com');
+ assert.equal(DEFAULT_CONFIG.model,'deepseek-flash');
+ assert.equal(DEFAULT_CONFIG.requestTimeout,240);
+ assert.equal(Object.keys(MODEL_CATALOG.providers).length,10);
+ const allowed=['modelId','displayName','isMultimodal','supportsBase64Image','apiModelId','httpBaseUrl'];
+ for(const row of Object.values(MODEL_CATALOG.providers).flat()){
+  assert.ok(row.modelId);assert.equal(row.displayName,row.modelId);assert.ok(Object.keys(row).every(k=>allowed.includes(k)));
+ }
+ assert.equal(apiUrl({...config,provider:'spark',model:'xf-spark-x2-flash',baseUrl:'https://spark-api-open.xf-yun.com/v1'}),'https://spark-api-open.xf-yun.com/agent/v1/chat/completions');
+});
+
+test('known text-only models require OCR and both models validate their own credentials',()=>{
+ const text=modelsFor('zhipu').find(m=>!imageCapable(m));
+ const c={...config,provider:'zhipu',model:text.modelId,baseUrl:'https://open.bigmodel.cn/api/paas/v4'};
+ assert.throws(()=>validateModelSettings(c,true),/不支持/);
+ validateModelSettings({...c,gradingMode:'ocr',ocrApiKey:'ocr-key'},true);
+ assert.throws(()=>validateModelSettings({...c,gradingMode:'ocr'},true),/识别模型 API Key/);
+ assert.throws(()=>validateModelSettings({...c,gradingMode:'ocr',ocrModel:'',ocrApiKey:'ocr-key'},true),/识别模型 ID/);
+ assert.throws(()=>validateModelSettings({...c,gradingMode:'ocr',ocrBaseUrl:'',ocrApiKey:'ocr-key'},true),/API 地址/);
+ assert.throws(()=>validateModelSettings({...c,gradingMode:'ocr',ocrProvider:'zhipu',ocrModel:text.modelId,ocrApiKey:'ocr-key'},true),/识别模型必须/);
+});
+
+test('teacher context, examples and extra requirements enter each independent prompt',()=>{
+ const p=buildPrompt({...config,subject:'数学',grade:'初二',questionType:'计算题',examples:'答案A：4分',otherRequirements:'缺少单位扣1分'});
+ for(const text of ['学科：数学','年级：初二','题型：计算题','答案A：4分','缺少单位扣1分','仅凭字形'])assert.ok(p.includes(text));
+ assert.throws(()=>parseResult(JSON.stringify({...good,student_answer:''}),config),/空白/);
+});
+
+test('five aggregation policies preserve decimal scores and ignore legacy step rounding',()=>{
+ const rows=[1,2,2].map(score=>({...good,scores:[score]}));
+ for(const [aggregation,value] of [['average',1.66666667],['median',2],['min',1],['max',2],['mode',2]]){
+  assert.deepEqual(aggregateResults(rows,{...config,aggregation}).scores,[value]);
+ }
+ const tie=[1,2,3].map(score=>({...good,scores:[score]}));
+ assert.deepEqual(aggregateResults(tie,{...config,aggregation:'mode'}).scores,[2]);
+ const halves=[1,2].map(score=>({...good,scores:[score]}));
+ assert.deepEqual(aggregateResults(halves,{...config,step:1,rounding:'up'}).scores,[1.5]);
+ assert.deepEqual(aggregateResults(halves,{...config,step:1,rounding:'down'}).scores,[1.5]);
+});
+
+test('OCR sends only the image to its own service, then text scoring and reflection use the scoring service',async()=>{
+ const original=globalThis.fetch,requests=[],stages=[];
+ const c={...config,provider:'custom',baseUrl:'https://score.test/v1',gradingMode:'ocr',ocrProvider:'custom',ocrBaseUrl:'https://ocr.test/v1',ocrModel:'vision-test',ocrApiKey:'separate-ocr-key',reflectionEnabled:true,rounds:2};
+ try{
+  globalThis.fetch=async(url,options)=>{
+   const body=JSON.parse(options.body),content=body.messages[0].content,prompt=typeof content==='string'?content:content[0].text;
+   const ocr=prompt.startsWith('【答题卡识别】'),reflection=prompt.includes('【反思复评】');
+   requests.push({url,body,key:options.headers.Authorization});
+   const result=ocr?{student_answer:good.student_answer,feedback:'识别完成',needs_review:false}:{...good,...(reflection?{issues_with_previous_ai:'经复核无误，分数符合评分标准。'}:{scores:[7]})};
+   return Response.json({choices:[{message:{content:JSON.stringify(result)}}]});
+  };
+  const result=await grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal,(round,prompt,meta)=>stages.push(meta.stage));
+  assert.deepEqual(stages,['ocr','grading','reflection','grading','reflection']);
+  assert.equal(requests.length,5);assert.equal(requests[0].key,'Bearer separate-ocr-key');
+  assert.equal(requests[0].url,'https://ocr.test/v1/chat/completions');
+  assert.ok(Array.isArray(requests[0].body.messages[0].content));
+  assert.ok(!requests[0].body.messages[0].content[0].text.includes(c.rubric));
+  assert.ok(requests[0].body.messages[0].content[0].text.includes('在识别学生作答的时候，不要受参考答案影响。'));
+  assert.ok(requests.slice(1).every(r=>r.body.messages[0].content.includes('在识别学生作答的时候，不要受参考答案影响。若学生的作答难以识别，就降低置信度，不要强行与参考答案和评分标准匹配')));
+  assert.ok(requests.slice(1).every(r=>r.url==='https://score.test/v1/chat/completions'&&r.key==='Bearer test-key'&&typeof r.body.messages[0].content==='string'));
+  assert.deepEqual(result.scores,[8]);assert.equal(result.ocrText,good.student_answer);assert.equal(result.rounds[0].initial.scores[0],7);
+ }finally{globalThis.fetch=original;}
+});
+
+test('unreadable OCR, transcript changes, missing review conclusions and cancellation stop later stages',async()=>{
+ const original=globalThis.fetch;
+ const c={...config,gradingMode:'ocr',ocrProvider:'custom',ocrBaseUrl:'https://ocr.test/v1',ocrModel:'vision-test'};
+ try{
+  let calls=0;
+  globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify({student_answer:'?',feedback:'无法辨认',needs_review:true})}}]});};
+  await assert.rejects(grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});assert.equal(calls,1);
+  calls=0;globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify({student_answer:'原文',feedback:'识别完成',needs_review:false})+JSON.stringify({needs_review:true,feedback:'终稿无法识别'})}}]});};
+  await assert.rejects(grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});assert.equal(calls,1);
+  calls=0;globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify(calls===1?{student_answer:'原文',feedback:'识别完成',needs_review:false}:good)}}]});};
+  await assert.rejects(grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),/改写/);assert.equal(calls,2);
+  globalThis.fetch=async()=>Response.json({choices:[{message:{content:JSON.stringify(good)}}]});
+  await assert.rejects(grade({...config,reflectionEnabled:true},{dataUrl:'data:image/png;base64,dGVzdA=='},new AbortController().signal),/核对结论/);
+  calls=0;const controller=new AbortController();
+  globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify({...good,student_answer:'原文'})}}]});};
+  await assert.rejects(grade(c,{dataUrl:'data:image/png;base64,dGVzdA=='},controller.signal,()=>{},()=>controller.abort()),{name:'AbortError'});assert.equal(calls,1);
+ }finally{globalThis.fetch=original;}
+});
+
+test('Spark request uses catalog API model mapping and local model discovery reads actual service IDs',async()=>{
+ const original=globalThis.fetch;
+ try{
+  let observed;
+  globalThis.fetch=async(url,options)=>{observed={url,body:JSON.parse(options.body)};return Response.json({choices:[{message:{content:'OK'}}]});};
+  await request({...config,provider:'spark',baseUrl:'https://spark-api-open.xf-yun.com/v1',model:'xf-spark-x2-flash'},null,'连接测试',new AbortController().signal);
+  assert.equal(observed.body.model,'spark-x');assert.match(observed.url,/agent\/v1\/chat\/completions$/);
+  globalThis.fetch=async(url)=>{observed=url;return Response.json({models:[{name:'vision-a'},{name:'vision-a'},{name:'text-b'}]});};
+  assert.deepEqual(await listModels({...config,provider:'ollama',baseUrl:'http://127.0.0.1:11434'},new AbortController().signal),['vision-a','text-b']);
+  assert.equal(observed,'http://127.0.0.1:11434/api/tags');
+ }finally{globalThis.fetch=original;}
+});
+
+test('model service scope is independent of the bundled catalogue',()=>{
+ assert.equal(modelScope({provider:'ollama',baseUrl:'http://127.0.0.1:11434'}),'local');
+ assert.equal(modelScope({provider:'ollama',baseUrl:'http://192.168.1.10:11434'}),'lan');
+ assert.equal(modelScope({provider:'custom',baseUrl:'http://192.168.1.10',modelScope:'lan'}),'lan');
+});
+
+test('console redacts credentials and signed source queries without storing image payloads in source summaries',()=>{
+ const url=sourceSummary('https://user:pass@example.test/a.png?token=secret&student=123#anchor');
+ assert.ok(!url.includes('secret')&&!url.includes('123')&&!url.includes('user')&&!url.includes('pass')&&!url.includes('anchor'));
+ assert.ok(!sourceSummary('data:image/png;base64,PRIVATE-IMAGE').includes('PRIVATE-IMAGE'));
+ assert.deepEqual(consoleValue({apiKey:'secret',nested:['Bearer secret','secret']},['secret']),{apiKey:'***',nested:['Bearer ***','***']});
+ const complete={prompt:'a'.repeat(12000)+'secret',nested:Array.from({length:60},(_,i)=>({i,apiKey:'secret',value:'secret'}))};
+ const output=consoleValue(complete,['secret'],{full:true});
+ assert.equal(output.prompt.length,12003);assert.equal(output.nested.length,60);
+ assert.ok(output.nested.every(v=>v.apiKey==='***'&&v.value==='***'));
+});

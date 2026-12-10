@@ -1,0 +1,146 @@
+import { PROVIDERS, modelInfo, imageCapable, requiresKey, resolveModelConfig, ocrConfig } from './models.js';
+export { PROVIDERS } from './models.js';
+
+export class ManualReviewError extends Error {
+  constructor(reason){
+    super(`需要人工复核：${String(reason).slice(0,300)}`);
+    this.name='ManualReviewError';
+    this.code='MANUAL_REVIEW_REQUIRED';
+  }
+}
+
+export const DEFAULT_CONFIG = {
+  material: '', reference: '', rubric: '', maxScore: '',
+  provider: 'deepseek', baseUrl: PROVIDERS.deepseek.url, model: PROVIDERS.deepseek.model,
+  apiKey: '', keyVersion: '', modelProfileId: '', ocrModelProfileId: '', requestTimeout: 240, cardDelay: 2, nextTimeout: 600, paperCount: '',
+  rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null,
+  subject:'', grade:'', questionType:'', examples:'', otherRequirements:'',
+  gradingMode:'image', reflectionEnabled:false, aggregation:'average',
+  ocrProvider:'qwen', ocrBaseUrl:PROVIDERS.qwen.url, ocrModel:PROVIDERS.qwen.model, ocrApiKey:'', ocrKeyVersion:'',
+};
+
+export function apiUrl(config, purpose = 'chat') {
+  config = resolveModelConfig(config);
+  const value = String(config.baseUrl || '').trim().replace(/\/+$/, '');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('请输入有效的 API 地址'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error('API 地址只支持不含账号、查询参数或锚点的 HTTP / HTTPS 地址');
+  }
+  // Allow pasting a full chat endpoint, and avoid duplicating its suffix.
+  const root = value.replace(/\/(chat\/completions|responses|models|api\/chat|api\/tags)$/, '');
+  if (config.provider === 'ollama') return root + (purpose === 'models' ? '/api/tags' : '/api/chat');
+  return root + (purpose === 'models' ? '/models' : /\/responses$/.test(value)?'/responses':'/chat/completions');
+}
+
+export function validateConfig(c,{runtime=true}={}) {
+  if (!c.imageTarget || !c.submitTarget || !c.scoreTargets?.length) throw new Error('请先选择图片、分数框和提交按钮');
+  if (c.scoreTargets.length !== 1) throw new Error('每个任务只能选择一个分数框，请重新选择');
+  if (!c.reference?.trim()) throw new Error('请填写参考答案');
+  if (!c.rubric?.trim()) throw new Error('请填写评分标准');
+  const max = Number(c.maxScore);
+  if (!Number.isFinite(max) || max <= 0) throw new Error('满分必须大于 0');
+  validateModelSettings(c,true);
+  if (![1, 2, 3].includes(Number(c.rounds))) throw new Error('每题评分次数应为 1～3 次');
+  if (!['average','median','min','max','mode'].includes(c.aggregation || 'average')) throw new Error('多轮合分方式无效');
+  for (const [key, min, maxValue] of [['requestTimeout', 10, 240], ['cardDelay', 1, 60], ['nextTimeout', 5, 1800]]) {
+    if(!runtime && key!=='requestTimeout')continue;
+    if (!Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);
+  }
+}
+
+export function validateModelSettings(c, credentials=false) {
+  if (!c.model?.trim()) throw new Error('请填写评分模型 ID');
+  if (!['image','ocr'].includes(c.gradingMode || 'image')) throw new Error('阅卷方式无效');
+  apiUrl(c);
+  if ((c.gradingMode || 'image')==='image' && !imageCapable(modelInfo(c))) throw new Error('该模型不支持 Base64 看图，请启用先识别再评分或选择视觉模型');
+  if(credentials && requiresKey(c.provider) && !c.apiKey?.trim()) throw new Error('请填写评分模型 API Key');
+  if(c.gradingMode==='ocr') {
+    const ocr=ocrConfig(c);
+    if(!ocr.model.trim()) throw new Error('请填写识别模型 ID');
+    apiUrl(ocr);
+    if(!imageCapable(modelInfo(ocr))) throw new Error('识别模型必须支持 Base64 图片');
+    if(credentials && requiresKey(ocr.provider) && !ocr.apiKey.trim()) throw new Error('请填写识别模型 API Key');
+  }
+}
+
+export {buildPrompt,buildOcrPrompt,buildReflectionPrompt} from './prompts.js';
+
+// Scan complete JSON objects while respecting strings and escaped quotes.
+export function jsonObjects(text) {
+  const results = [];
+  let depth = 0, start = -1, quoted = false, escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (depth && quoted) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (depth && ch === '"') { quoted = true; continue; }
+    if (ch === '{') { if (!depth) start = i; depth++; }
+    if (ch === '}' && depth && --depth === 0) {
+      try { results.push(JSON.parse(text.slice(start, i + 1))); } catch { /* A later complete object can still be valid. */ }
+    }
+  }
+  return results;
+}
+
+export function validateScores(scores, c) {
+  if (!Array.isArray(scores) || scores.length !== c.scoreTargets.length) throw new Error(`分项数量错误，应有 ${c.scoreTargets.length} 个分数`);
+  const max = Number(c.maxScore);
+  for (const score of scores) {
+    if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > max + 1e-8) throw new Error('AI 返回了无效或超出范围的分数');
+  }
+  if (scores.reduce((a, b) => a + b, 0) > max + 1e-7) throw new Error('AI 返回的分项总分超过满分');
+  return scores;
+}
+
+export function parseResult(text, c) {
+  const candidates = jsonObjects(text).filter(v => v && ('scores' in v || 'score' in v || v.needs_review === true));
+  if (!candidates.length) throw new Error('AI 未返回完整的评分 JSON，请检查模型和提示词');
+  const v = candidates.at(-1);
+  if (typeof v.needs_review !== 'boolean') throw new Error('AI 返回的 needs_review 必须是 true 或 false');
+  if (v.needs_review === true) throw new ManualReviewError(v.feedback || '模型无法可靠识别当前图片');
+  const scores = v.scores ?? (c.scoreTargets.length === 1 ? [v.score] : null);
+  validateScores(scores, c);
+  if (typeof v.student_answer !== 'string' || typeof v.feedback !== 'string' || !v.feedback.trim()) throw new Error('AI 回复缺少学生作答或有效评分理由');
+  if(!v.student_answer.trim() && scores.some(score=>score!==0)) throw new Error('AI 将空白作答判为非零分，已停止，请人工核对');
+  if (typeof v.confidence !== 'number' || !Number.isFinite(v.confidence) || v.confidence < 0 || v.confidence > 1) throw new Error('AI 返回的 confidence 应为 0～1 的数字');
+  return { student_answer: v.student_answer, feedback: v.feedback, scores, confidence: v.confidence, needs_review: false,
+    ...(typeof v.issues_with_previous_ai==='string' ? {issues_with_previous_ai:v.issues_with_previous_ai} : {}) };
+}
+
+export function aggregateResults(results, c) {
+  if (results.length === 1) return results[0];
+  const scores = results[0].scores.map((_, i) => {
+    const values=results.map(r=>r.scores[i]).sort((a,b)=>a-b),mean=values.reduce((a,b)=>a+b,0)/values.length;
+    let raw=mean;
+    if(c.aggregation==='median') raw=values.length%2 ? values[(values.length-1)/2] : (values[values.length/2-1]+values[values.length/2])/2;
+    if(c.aggregation==='min') raw=values[0];
+    if(c.aggregation==='max') raw=values.at(-1);
+    if(c.aggregation==='mode') {
+      const counts=new Map();for(const v of values) counts.set(v,(counts.get(v)||0)+1);
+      const maxCount=Math.max(...counts.values()),modes=[...counts].filter(([,n])=>n===maxCount);
+      if(modes.length===1) raw=modes[0][0]; // No unique mode: use the average.
+    }
+    return Number(raw.toFixed(8));
+  });
+  // Keep the range and total checks after aggregation.
+  validateScores(scores, c);
+  return { student_answer: results[0].student_answer, feedback: results.map((r, i) => `第 ${i + 1} 轮：${r.feedback}`).join('\n\n'),
+    scores, confidence: results.reduce((s, r) => s + r.confidence, 0) / results.length, needs_review: false, rounds: results,
+    aggregation:c.aggregation || 'average' };
+}
+
+export async function digest(value) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function redact(text, key = '') {
+  let value = String(text || '未知错误');
+  if (key) value = value.split(key).join('***');
+  return value.replace(/Bearer\s+[^\s"',}]+/gi, 'Bearer ***').replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***').slice(0, 800);
+}

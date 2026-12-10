@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" fill="none">
+<title>阅桥</title>
+<rect width="320" height="320" rx="64" fill="#000"/>
+<path d="M16 132 H304" stroke="#fff" stroke-width="20" stroke-linecap="round"/>
+<g fill="#000" stroke="#fff" stroke-width="24">
+<circle cx="84" cy="132" r="60"/>
+<circle cx="236" cy="132" r="60"/>
+</g>
+</svg>

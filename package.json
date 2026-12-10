@@ -1,0 +1,14 @@
+{
+  "name": "yue-ai-chrome",
+  "version": "0.15.111",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test dev/core.test.mjs dev/model-profile.test.mjs",
+    "dev": "node dev/server.mjs",
+    "check": "node dev/check.mjs",
+    "verify": "node dev/verify-extension.mjs",
+    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File dev/pack.ps1"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
+}
