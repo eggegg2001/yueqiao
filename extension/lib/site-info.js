@@ -1,7 +1,7 @@
 import {readJSONResponse} from './read-json.js';
 import {abortable} from './async.js';
 
-export const WEBSITE_BASE='https://eggegg.ccwu.cc/yueqiao/';
+export const WEBSITE_BASE='https://hwrite.cn/yq/';
 export const WEBSITE_FEEDS={release:WEBSITE_BASE+'updates/latest.json',announcements:WEBSITE_BASE+'updates/announcements.json'};
 const CACHE_KEY='websiteInfoV1',INTERVAL=15*60*1000;
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';

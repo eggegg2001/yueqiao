@@ -11,8 +11,8 @@ test('versions compare numeric components and reject malformed versions',()=>{
   assert.equal(newerVersion('0.15.84','0.15.85'),false);
 });
 test('remote feed permits only first-party HTTPS links and versioned schemas',()=>{
-  assert.equal(parseRelease(release).downloadUrl,'https://eggegg.ccwu.cc/yueqiao/dist/yue-ai-extension-0.15.86.zip');
-  for(const downloadUrl of ['javascript:alert(1)','http://eggegg.ccwu.cc/yueqiao/a','https://other.test/a','https://user@eggegg.ccwu.cc/yueqiao/a','../private','//evil.test/pkg.zip'])assert.throws(()=>parseRelease({...release,downloadUrl}));
+  assert.equal(parseRelease(release).downloadUrl,'https://hwrite.cn/yq/dist/yue-ai-extension-0.15.86.zip');
+  for(const downloadUrl of ['javascript:alert(1)','http://hwrite.cn/yq/a','https://other.test/a','https://user@hwrite.cn/yq/a','../private','//evil.test/pkg.zip'])assert.throws(()=>parseRelease({...release,downloadUrl}));
   assert.throws(()=>parseRelease({...release,schemaVersion:2}));
   assert.equal(parseAnnouncements({...notice,items:[{...notice.items[0],body:'<script>alert(1)</script>'}]}).at(0).body,'<script>alert(1)</script>');
 });
