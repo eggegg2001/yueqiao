@@ -77,9 +77,9 @@ npm run pack
 
 ## 授权
 
-本项目自行创作部分采用 **PolyForm Noncommercial 1.0.0**，属于源码可见项目，不属于 OSI 定义的开源项目。允许许可证规定的非商业使用、修改和分发；许可证也明确允许教育机构等组织的使用，具体范围以 [LICENSE](LICENSE) 原文为准。
+本项目自行创作部分采用 **MIT 许可**，可自由使用、修改、分发和商用，保留版权与许可声明即可，具体以 [LICENSE](LICENSE) 原文为准。
 
-商业用途授权联系 **1127922187@qq.com**。第三方组件继续适用各自许可证，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；项目名称和标志见 [TRADEMARKS.md](TRADEMARKS.md)。
+第三方组件继续适用各自许可证，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；项目名称和标志不随软件许可授予，见 [TRADEMARKS.md](TRADEMARKS.md)。
 
 填分使用原生值设置与 input/change 事件，保持用户当前焦点；点击前重新检查分数及填分凭据。同框架的最终核分与点击同步执行；跨框架核分限制为 2 秒内的回读凭据，超时停止。明确未点击的记录标记为“未点击提交”，可以重试；点击回执丢失仍保留待核对状态且不重发。升级后请重新加载扩展并刷新阅卷页面。
 

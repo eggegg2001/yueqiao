@@ -1,6 +1,5 @@
 [
   ".gitignore",
-  "COMMERCIAL.md",
   "LICENSE",
   "NOTICE",
   "README.md",
@@ -16,7 +15,6 @@
   "dev/pack.ps1",
   "dev/repository-files.json",
   "dev/website-info.test.mjs",
-  "extension/COMMERCIAL.md",
   "extension/LICENSE",
   "extension/NOTICE",
   "extension/THIRD_PARTY_NOTICES.md",
