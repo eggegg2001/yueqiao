@@ -21,7 +21,9 @@ export const DEFAULT_CONFIG = {
 
 export function apiUrl(config, purpose = 'chat') {
   config = resolveModelConfig(config);
-  const value = String(config.baseUrl || '').trim().replace(/\/+$/, '');
+  const raw = String(config.baseUrl || '').trim().replace(/\/+$/, '');
+  // Relay addresses are usually pasted as `host` or `host/v1`; assume HTTPS.
+  const value = !raw || /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
   let url;
   try { url = new URL(value); } catch { throw new Error('请输入有效的 API 地址'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -31,6 +33,21 @@ export function apiUrl(config, purpose = 'chat') {
   const root = value.replace(/\/(chat\/completions|responses|models|api\/chat|api\/tags)$/, '');
   if (config.provider === 'ollama') return root + (purpose === 'models' ? '/api/tags' : '/api/chat');
   return root + (purpose === 'models' ? '/models' : /\/responses$/.test(value)?'/responses':'/chat/completions');
+}
+
+// Relays frequently publish only the versioned path. Try the address as given
+// first, then the /v1 form, so pasting a bare host still finds the models.
+export function modelListUrls(config) {
+  const primary = apiUrl(config, 'models'), urls = [primary];
+  if (config.provider === 'ollama') return urls;
+  try {
+    const path = new URL(primary).pathname.replace(/\/+$/, '');
+    if (!/\/(v\d+|api\/v\d+)\/models$/.test(path)) {
+      const alternate = primary.replace(/\/models$/, '/v1/models');
+      if (alternate !== primary) urls.push(alternate);
+    }
+  } catch {}
+  return urls;
 }
 
 export function validateConfig(c,{runtime=true}={}) {

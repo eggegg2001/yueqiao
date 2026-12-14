@@ -15,6 +15,7 @@ export const PROVIDERS = {
   ollama:{name:'Ollama',url:'http://127.0.0.1:11434',model:''},
   lmstudio:{name:'LM Studio',url:'http://127.0.0.1:1234/v1',model:''},
   custom:{name:'其他 OpenAI 兼容接口',url:'',model:''},
+  relay:{name:'中转接口',url:'',model:''},
 };
 export const modelsFor = provider => MODEL_CATALOG.providers[PROVIDERS[provider]?.catalog] || [];
 export const modelInfo = config => modelsFor(config.provider).find(model=>model.modelId===config.model);

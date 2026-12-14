@@ -108,7 +108,7 @@ async function initWebsiteInfo(){
   await checkWebsite();
 }
 const settingsTabs=[['models','AI 配置'],['general','通用设置'],['storage','数据存储'],['trash','回收站'],['about','关于']];
-let toastTimer,toastExitTimer,savedToastTimer,lastSavedToast=-Infinity, refreshing = false, refreshAgain = false, forceRefreshAgain = false;
+let toastTimer,toastExitTimer,savedToastTimer,lastSavedToast=-Infinity, refreshing = false, refreshAgain = false, forceRefreshAgain = false, trashBusy = false;
 const detailStates = new Map();
 const discoveredModels=new Map(), modelLoads=new Set(), editingModels=new Set(), modelReloads=new Map();
 const savedKeys=new Map(),visibleKeys=new Set();
@@ -231,8 +231,8 @@ function modelForm(config,ocr=false,draft=null) {
   const keyInput=`<div class="key-input"><input id="field-${keyField}" data-field="${keyField}" type="${keyVisible?'text':'password'}" autocomplete="off" spellcheck="false" value="${esc(keyValue)}" placeholder="输入 API Key"><button type="button" data-action="paste-key" data-ocr="${ocr?'true':''}" aria-label="粘贴 API Key">${svg('clipboard',16)}</button><button type="button" data-action="toggle-key" data-ocr="${ocr?'true':''}" aria-label="${keyVisible?'隐藏':'显示'} API Key" aria-pressed="${keyVisible}">${svg(keyVisible?'eye-off':'eye',16)}</button><button type="button" data-action="clear-key" data-ocr="${ocr?'true':''}" aria-label="清空 API Key" ${keyValue?'':'hidden'}>${svg('close',16)}</button></div>`;
   return `<div class="ai-config" data-connection="${ocr?'ocr':'scoring'}">`+
     row('模型来源',key('modelScope'),iconSelect(`field-${key('modelScope')}`,'模型来源',scope,[['local','本机模型'],['network','网络模型'],['lan','局域网模型']],id=>svg(id==='local'?'monitor':id==='network'?'globe':'network',20)))+
-    row(scope==='network'?'服务商':'模型服务',key('provider'),iconSelect(`field-${key('provider')}`,'服务商',c.provider,Object.entries(PROVIDERS).filter(([id,p])=>scope==='network'?Boolean(p.catalog)||id==='custom':['ollama','lmstudio','custom'].includes(id)).map(([id,p])=>[id,p.name]),brand))+
-    row('访问地址',key('baseUrl'),`<div class="ai-address-field"><input type="url" id="field-${key('baseUrl')}" data-field="${key('baseUrl')}" value="${esc(c.baseUrl)}" placeholder="${esc(scope==='lan'?'http://192.168.1.10:1234/v1':provider.url||'https://example.com/v1')}" autocomplete="off" spellcheck="false">${scope==='network'?'<p class="hint">支持 /chat/completions 和 /responses。</p>':''}</div>`)+
+    row(scope==='network'?'服务商':'模型服务',key('provider'),iconSelect(`field-${key('provider')}`,'服务商',c.provider,Object.entries(PROVIDERS).filter(([id,p])=>scope==='network'?Boolean(p.catalog)||['custom','relay'].includes(id):['ollama','lmstudio','custom'].includes(id)).map(([id,p])=>[id,p.name]),brand))+
+    row('访问地址',key('baseUrl'),`<div class="ai-address-field"><input type="url" id="field-${key('baseUrl')}" data-field="${key('baseUrl')}" value="${esc(c.baseUrl)}" placeholder="${esc(scope==='lan'?'http://192.168.1.10:1234/v1':provider.url||'https://example.com/v1')}" autocomplete="off" spellcheck="false">${scope==='network'?`<p class="hint">${c.provider==='relay'?'填写中转站地址即可，不必带 /v1；自动读取模型列表。':'支持 /chat/completions 和 /responses。'}</p>`:''}</div>`)+
     row('API Key',key('apiKey'),keyInput)+
     `<div class="ai-under">${scope==='network'&&provider.applyUrl?`<span>没有？<a href="${esc(provider.applyUrl)}" target="_blank" rel="noopener noreferrer">点击申请 ${svg('external-link',12)}</a></span>`:`<span>${scope==='local'?'先启动 Ollama 或 LM Studio；免认证可留空。':'免认证服务可留空。'}</span>`}</div>`+
     row('模型',key('model'),iconSelect(`field-${key('model')}`,'模型',custom?'__custom__':c.model,[...(!c.model?[['','请选择模型']]:[]),...options.map(m=>[m.modelId,m.displayName || m.modelId]),['__custom__','手动填写模型 ID']],id=>id==='__custom__'?svg('pencil',20):brand(c.provider)),button(svg('refresh-cw',16),'list-models','secondary compact',`${ocr?'data-ocr="true" ':''}aria-label="读取${ocr?'识别':'评分'}模型列表" ${modelLoads.has(connectionKey(c))?'disabled aria-busy="true"':''}`))+
@@ -919,8 +919,11 @@ async function action(name, node) {
   }
   if(name==='purge'){const archived=state.trash.find(t=>t.id===id);if(!await confirmDeletion(archived,false,true))return;await bridge({type:'PURGE_ARCHIVE',id});await refresh(true);return;}
   if(name==='empty-trash'){
-    const ids=(state.trash||[]).map(t=>t.id);if(!ids.length||!await confirmEmptyTrash(ids.length))return;
-    try{await bridge({type:'PURGE_TRASH',ids});toast('已清空回收站');}finally{await refresh(true);}return;
+    const ids=(state.trash||[]).map(t=>t.id);if(!ids.length||trashBusy||!await confirmEmptyTrash(ids.length))return;
+    trashBusy=true;
+    const busy=document.querySelector('[data-action=empty-trash]');
+    if(busy){busy.disabled=true;busy.setAttribute('aria-busy','true');busy.textContent='正在清空…';}
+    try{await bridge({type:'PURGE_TRASH',ids});toast('已清空回收站');}finally{trashBusy=false;await refresh(true);}return;
   }
   if(name==='show-runtime'){await bridge({type:'SHOW_EXECUTION',id,window:node.dataset.window||'chat'});return;}
   if(name==='task-menu'){openTaskMenu(node);return;}

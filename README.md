@@ -30,7 +30,7 @@ ZIP 请先解压。内置模拟阅卷使用用户提供的 48 张答题卡原图
 
 服务商、模型来源和模型下拉列表均带图标。已有配置继续保留。
 
-所有服务商可编辑“访问地址”，评分模型与 OCR 模型分别保存。填写 API 根地址或完整 `/chat/completions` 地址使用 Chat Completions 格式；完整 `/responses` 地址使用 Responses 格式，模型列表仍向同一根路径的 `/models` 请求。豆包可填写 `https://ark.cn-beijing.volces.com/api/v3/responses` 与自己账号已开通的模型 ID 或接入点 ID。修改访问地址会使连接测试与试改失效，需要重新测试。连接失败显示 HTTP 状态、实际请求地址、模型和可识别的服务商错误码，不记录服务商原始错误正文或 Key。
+所有服务商可编辑“访问地址”，评分模型与 OCR 模型分别保存。填写 API 根地址或完整 `/chat/completions` 地址使用 Chat Completions 格式；完整 `/responses` 地址使用 Responses 格式，模型列表仍向同一根路径的 `/models` 请求。豆包可填写 `https://ark.cn-beijing.volces.com/api/v3/responses` 与自己账号已开通的模型 ID 或接入点 ID。选择「中转接口」时，只需粘贴中转站地址和 Key：地址可省略 `https://` 和 `/v1`，填写后会自动读取该站的模型列表，选中模型即可开始阅卷。修改访问地址会使连接测试与试改失效，需要重新测试。连接失败显示 HTTP 状态、实际请求地址、模型和可识别的服务商错误码，不记录服务商原始错误正文或 Key。
 
 添加 AI 使用独立配置抽屉，关闭返回已有配置列表；保存新配置后仍保留原选择，点击新配置才会切换。
 

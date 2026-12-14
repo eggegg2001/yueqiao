@@ -209,18 +209,46 @@ export async function readTraceTail(taskId,limit=80,afterSeq=0){
 export async function archiveTask(task){await putEntry('archives',await externalize('archives',task));}
 export async function archivedTasks(){const db=await open();return new Promise((resolve,reject)=>{const rows=[],r=db.transaction('archives').objectStore('archives').openCursor();r.onsuccess=()=>{const c=r.result;if(!c){resolve(rows);return;}const {id,name,deletedAt,submitted,config}=c.value;rows.push({id,name,deletedAt,submitted,config:{model:config?.model}});c.continue();};r.onerror=()=>reject(r.error);});}
 export async function archivedTask(id){return hydrateEntry(await getEntry('archives',id));}
+// Deleting one index entry at a time costs about 150 µs in Chrome, and a single
+// transaction holds the whole database: a 60,000-entry purge froze every other
+// read for 9 s (100,000 for close to a minute). Purge in bounded transactions
+// and yield between them so the panel and records views keep responding.
+const PURGE_BATCH=500;
+const yieldToLoop=()=>new Promise(resolve=>setTimeout(resolve,0));
+function deleteTaskBatch(db,name,id,limit){
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(name,'readwrite'),store=tx.objectStore(name);
+    if(!store.indexNames.contains('taskId')){tx.abort();reject(Error('数据索引不完整，请重新加载扩展'));return;}
+    let removed=0;
+    const request=store.index('taskId').openKeyCursor(IDBKeyRange.only(id));
+    request.onsuccess=()=>{
+      const cursor=request.result;
+      if(!cursor||removed>=limit)return;
+      store.delete(cursor.primaryKey);removed++;
+      if(removed<limit)cursor.continue();
+    };
+    request.onerror=()=>reject(request.error);
+    tx.oncomplete=()=>resolve(removed);
+    tx.onabort=()=>reject(tx.error||Error('无法清除本地存档'));
+  });
+}
 export async function purgeArchivedTask(id){const db=await open();
   // Earlier migrations leave copies in registered folders. Purge this task's
   // directory from all of them before removing its browser indexes.
   await removeExternalTask(id);
-  return new Promise((resolve,reject)=>{
-  const tx=db.transaction(['archives','events','papers','paperTurns','records'],'readwrite');tx.objectStore('archives').delete(id);
   for(const name of ['events','papers','paperTurns','records']){
-    const store=tx.objectStore(name),request=store.index('taskId').openKeyCursor(IDBKeyRange.only(id));
-    request.onsuccess=()=>{const cursor=request.result;if(cursor){store.delete(cursor.primaryKey);cursor.continue();}};
+    let removed;
+    do{removed=await deleteTaskBatch(db,name,id,PURGE_BATCH);if(removed)await yieldToLoop();}
+    while(removed>=PURGE_BATCH);
   }
-  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
-});}
+  // The archive row goes last: a failed purge leaves the task in the trash so
+  // the user can retry it instead of half-deleting it silently.
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('archives','readwrite');
+    tx.objectStore('archives').delete(id);
+    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('无法清除回收站记录'));
+  });
+}
 export async function appendDeveloper(event) {
   const indexed=logIndex(event),seq=await putEntry('developer',indexed);
   if(await activeLocation())await putEntry('developer',await externalize('developer',{...indexed,seq}));

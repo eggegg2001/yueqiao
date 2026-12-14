@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -107,11 +107,26 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
 
 export async function listModels(config,signal=new AbortController().signal) {
   const combined=AbortSignal.any([signal,AbortSignal.timeout(Number(config.requestTimeout||240)*1000)]);
-  const response=await abortable(()=>fetch(apiUrl(config,'models'),{credentials:'omit',signal:combined,
-    headers:config.apiKey?{Authorization:`Bearer ${config.apiKey.trim()}`}:{}}),combined);
-  if(!response.ok) throw await httpError(response,config,combined,'读取模型列表失败，服务商接口','models');
-  const data=await readJSONResponse(response,combined);
-  const values=config.provider==='ollama'?data.models?.map(m=>m.name||m.model):data.data?.map(m=>m.id);
-  if(!Array.isArray(values)) throw new Error('服务没有返回兼容的模型列表，请手动填写模型 ID');
-  return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.slice(0,2000)))].slice(0,500);
+  const headers=config.apiKey?{Authorization:`Bearer ${config.apiKey.trim()}`}:{},urls=modelListUrls(config);
+  let firstError;
+  for(let index=0;index<urls.length;index++){
+    const last=index===urls.length-1;
+    let response;
+    try{response=await abortable(()=>fetch(urls[index],{credentials:'omit',signal:combined,headers}),combined);}
+    catch(error){if(combined.aborted)throw error;firstError ||= error;break;}
+    if(!response.ok){
+      const error=await httpError(response,config,combined,'读取模型列表失败，服务商接口','models');
+      // A bare host may only expose the versioned path; try it before giving up.
+      if(response.status===404&&!last){firstError ||= error;continue;}
+      throw error;
+    }
+    const notJSON=Error('该地址返回的不是 JSON，可能填成了网页地址或缺少 /v1。');
+    let data;
+    try{data=await readJSONResponse(response,combined);}
+    catch(error){if(combined.aborted)throw error;if(!last){firstError ||= notJSON;continue;}throw notJSON;}
+    const values=config.provider==='ollama'?data.models?.map(m=>m.name||m.model):data.data?.map(m=>m.id);
+    if(!Array.isArray(values)) throw new Error('服务没有返回兼容的模型列表，请手动填写模型 ID');
+    return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.slice(0,2000)))].slice(0,500);
+  }
+  throw firstError || new Error('无法读取模型列表，请检查访问地址');
 }
