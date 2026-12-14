@@ -125,6 +125,9 @@ async function openDetail(row,isRecord){
 }
 function pageType(){return developer?'DEVELOPER_PAGE':view==='records'?'RECORDS_PAGE':'LOGS_PAGE';}
 async function refresh(force=false){
+  // Opening this page without a task (a bookmark, or a stale link) used to reach
+  // IndexedDB with an empty key and surface a raw browser error.
+  if(!developer && !taskId){$('#error').hidden=false;$('#error').textContent='没有指定任务，请从阅桥侧栏打开阅卷记录。';$('.table-scroll').setAttribute('aria-busy','false');return;}
   if(refreshing){again ||= force;return;}refreshing=true;
   const version=requestVersion;
   try{
