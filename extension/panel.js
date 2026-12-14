@@ -447,7 +447,7 @@ function trashContent(){
 }
 function aboutPage(){
   const version=globalThis.chrome?.runtime?.getManifest?.().version;
-  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="mailto:1127922187@qq.com">1127922187@qq.com</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd class="muted">待公布</dd></div></dl></section>`;
+  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="mailto:1127922187@qq.com">1127922187@qq.com</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">eggegg2001/yueqiao ${svg('external-link',14)}</a></dd></div></dl></section>`;
 }
 function settingsPage(){
   const label=settingsTabs.find(([id])=>id===settingsTab)[1];
