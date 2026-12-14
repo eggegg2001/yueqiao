@@ -432,7 +432,7 @@ async function saveTaskName(){
   }
 }
 function settingsEntry(){
-  return `<div class="app-settings-entry">${button(svg('settings-2',20)+updateDot(),'settings-entry','secondary',`title="${websiteInfo.hasUpdate?'设置 · 有新版本':'设置'}" aria-label="${websiteInfo.hasUpdate?'设置，有新版本':'设置'}"`)}</div>`;
+  return `<div class="app-settings-entry">${button(svg('settings',20)+updateDot(),'settings-entry','secondary',`title="${websiteInfo.hasUpdate?'设置 · 有新版本':'设置'}" aria-label="${websiteInfo.hasUpdate?'设置，有新版本':'设置'}"`)}</div>`;
 }
 function dashboard() {
   return `<div class="section-row"><h1>任务列表</h1>${button(`${svg('plus')} 新建任务`, 'new')}</div><div class="task-list">${state.tasks.length ? visibleTasks().map(taskCard).join('') : '<div class="empty">暂无任务</div>'}</div><div class="task-pagination">${taskPagination()}</div>`;
