@@ -469,7 +469,7 @@ function platformTargets(task) {
 }
 function confirmationPage() {
   const page = state.currentPage;
-  return `<section class="question page-confirmation">${pageHeading('连接阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
+  return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
 }
 function materialFields(c) {
   return `<div class="fields-row">${field('科目','subject',c.subject,{optional:true,placeholder:'如数学'})}${field('年级','grade',c.grade,{optional:true,placeholder:'如初二'})}</div>${field('题型','questionType',c.questionType,{optional:true,placeholder:'如计算题、阅读简答、作文'})}${field('题目材料','material',c.material,{area:true,showLabel:true,optional:true,placeholder:'填写题干、阅读材料或题目背景。'})}`;
@@ -1407,6 +1407,45 @@ document.querySelector('#close-image-dialog').addEventListener('click',()=>docum
     if (sender.id === chrome.runtime.id && message.type === 'PAGE_CHANGED' && (view === 'new' || view==='monitor' || (view === 'wizard' && step === 0))) void refresh(true);
   });
 }
+const TOUR_KEY='tourDone';
+let tourNode=null;
+function tourTarget(){return document.querySelector('.section-row [data-action="new"]');}
+function positionTour(){
+  if(!tourNode)return;
+  const target=tourTarget();
+  if(!target){closeTour();return;}
+  const r=target.getBoundingClientRect(),spot=tourNode.querySelector('.tour-spot'),tip=tourNode.querySelector('.tour-tip');
+  Object.assign(spot.style,{left:r.left-8+'px',top:r.top-8+'px',width:r.width+16+'px',height:r.height+16+'px'});
+  const width=Math.min(280,window.innerWidth-32);
+  tip.style.width=width+'px';
+  tip.style.left=Math.max(16,Math.min(r.left-8,window.innerWidth-width-16))+'px';
+  tip.style.top=r.bottom+18+'px';
+}
+function closeTour(){
+  if(!tourNode)return;
+  const node=tourNode;tourNode=null;node.remove();
+  window.removeEventListener('resize',positionTour);
+  try{void chrome.storage.local.set({[TOUR_KEY]:true});}catch{}
+}
+// First run only: dim the page and leave 新建任务 lit, so the next step is obvious.
+// The layer never takes pointer events, so the highlighted button still works.
+function showFirstRunTour(){
+  if(tourNode||view!=='list'||state.tasks.length||!tourTarget())return;
+  const layer=document.createElement('div');
+  layer.className='tour-layer';
+  layer.innerHTML='<div class="tour-spot"></div><div class="tour-tip"><p>点击此处开始</p><button type="button" class="tour-close">关闭提示</button></div>';
+  document.body.append(layer);
+  tourNode=layer;positionTour();
+  layer.querySelector('.tour-close').addEventListener('click',closeTour);
+  tourTarget()?.addEventListener('click',closeTour,{once:true});
+  window.addEventListener('resize',positionTour);
+}
+async function maybeShowFirstRunTour(){
+  if(view!=='list'||state.tasks.length)return;
+  try{if((await chrome.storage.local.get(TOUR_KEY))[TOUR_KEY])return;}catch{return;}
+  showFirstRunTour();
+}
 await refresh(true);
+await maybeShowFirstRunTour();
 void initWebsiteInfo();
 

@@ -408,7 +408,7 @@ textarea[data-autosize],.rubric-editor textarea[data-autosize] { display:block; 
 .runtime-openers .button { min-block-size:44px; background:#f0f0f0; }
 .example-preview { position:relative; margin-block-start:24px; }
 .example-preview .grading-example { margin:0; }
-.example-preview > span { position:absolute; inset:0 0 auto auto; padding:5px 10px; border-radius:0 6px 0 8px; background:var(--ink); color:var(--paper); font-size:12px; font-weight:600; line-height:1.5; pointer-events:none; }
+.example-preview > span { position:absolute; inset:0 0 auto auto; padding:7px 14px; border-radius:0 6px 0 10px; background:var(--ink); color:var(--paper); font-size:15px; font-weight:700; letter-spacing:.06em; line-height:1.5; pointer-events:none; }
 .demo-link { display:flex; justify-content:center; inline-size:100%; font-size:14px; margin-block:16px; }
 .bottom-sheet { position:fixed; inset:auto 0 0; margin:0 auto; padding:0; inline-size:100%; max-inline-size:760px; max-block-size:92dvh; border:0; border-radius:20px 20px 0 0; background:white; overflow:auto; box-shadow:0 -12px 60px #0002; }
 .bottom-sheet::backdrop { background:#0005; }
@@ -650,3 +650,13 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .task-action-menu .button.danger { background:var(--danger); color:var(--on-accent); }
 .task-action-menu .button.danger:hover:not(:disabled) { background:var(--danger-hover); }
 .task-action-menu .button.danger .ui-icon { filter:var(--on-accent-icon); }
+
+/* First-run hint: the spotlight keeps the 新建任务 button undimmed and clickable
+   while everything else fades, so the hint never blocks the action it points at. */
+.tour-layer { position:fixed; inset:0; z-index:30; pointer-events:none; }
+.tour-spot { position:fixed; border-radius:14px; box-shadow:0 0 0 9999px rgb(0 0 0 / .45); pointer-events:none; transition:left .18s ease, top .18s ease, width .18s ease, height .18s ease; }
+.tour-tip { position:fixed; display:grid; gap:12px; padding:16px 18px; border-radius:14px; background:var(--paper); box-shadow:0 14px 44px rgb(0 0 0 / .24); pointer-events:auto; }
+.tour-tip p { margin:0; font-size:15px; font-weight:600; line-height:1.5; color:var(--ink); }
+.tour-close { justify-self:start; border:0; border-radius:9px; padding:8px 14px; background:var(--surface); color:var(--ink); font:500 14px var(--font); line-height:1.4; cursor:pointer; }
+.tour-close:hover { background:#e6e6e6; }
+.tour-close:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
