@@ -54,7 +54,7 @@ API Key 保存在浏览器本地，不提供系统密钥库加密保障。答题
 
 没有阅桥账号系统、作者中转服务器或统计上报服务。扩展需要访问阅卷页面与所选模型接口；具体权限见 `extension/manifest.json`。
 
-打开扩展时会向官网的 `/yueqiao/updates/latest.json` 和 `/yueqiao/updates/announcements.json` 检查版本与公告，15 分钟内复用缓存。设置 → 关于可手动检查；仅提示更新，不自动安装或暂停任务。请求不包含任务、图片或 Key；服务器仍可能保留普通访问日志（如 IP）。远端内容作为纯文本展示，不执行代码。维护者可通过这两个静态 JSON 文件发布内容，格式见 `dev/STATIC-UPDATES.md`。
+打开扩展时会向官网的 `/yq/updates/latest.json` 和 `/yq/updates/announcements.json` 检查版本与公告，15 分钟内复用缓存。设置 → 关于可手动检查；仅提示更新，不自动安装或暂停任务。请求不包含任务、图片或 Key；服务器仍可能保留普通访问日志（如 IP）。远端内容作为纯文本展示，不执行代码。维护者可通过这两个静态 JSON 文件发布内容，格式见 `dev/STATIC-UPDATES.md`。
 
 ## 开发
 
