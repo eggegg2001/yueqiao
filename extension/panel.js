@@ -311,7 +311,18 @@ async function discover(ocr=false,quiet=false) {
   }catch(error){discoveredModels.set(k,{...(discoveredModels.get(k)||{}),error:error.message});if(!quiet)toast(error.message);}
   finally{modelLoads.delete(k);const again=modelReloads.get(k);modelReloads.delete(k);if(currentId===id)render();if(again && currentId===again.id)void discover(again.ocr,again.quiet);}
 }
-function errorBox(task) { return task.error ? `<div class="callout error" role="alert">${esc(task.error)}</div>` : ''; }
+function reviewCard(task) {
+  const r=task.review;
+  if(!r)return '';
+  const scores=Array.isArray(r.scores)?r.scores.filter(v=>typeof v==='number'&&Number.isFinite(v)):[];
+  const total=scores.reduce((a,b)=>a+b,0);
+  const hasScore=scores.length>0;
+  const confidence=typeof r.confidence==='number'?`${Math.round(r.confidence*100)}%`:'模型未给出';
+  const reason=String(r.reason || task.error || '').replace(/^需要人工复核[:：]\s*/,'');
+  const split=scores.length>1?`<p class="review-split">各框：${scores.map(v=>esc(Number(v.toFixed(8)))).join(' / ')}</p>`:'';
+  return `<div class="callout error review-card" role="alert"><strong class="review-title">需人工复核，这份答卷没有填分</strong><p class="review-numbers"><span>AI 建议 ${hasScore?esc(Number(total.toFixed(8)))+' 分':'未给出分数'}</span><span>置信度 ${confidence}</span></p>${split}${reason?`<p class="review-reason">${esc(reason)}</p>`:''}${r.student_answer?`<p class="review-label">AI 识别到的作答</p><p class="prewrap review-answer">${esc(r.student_answer)}</p>`:''}<p class="review-action">核对后点「继续」会重新评这张卡；若你已人工填分并提交，等下一张答题卡出现后再继续。<a href="#" data-action="open-review-settings">在哪里设置复核条件</a></p></div>`;
+}
+function errorBox(task) { return task.review ? reviewCard(task) : task.error ? `<div class="callout error" role="alert">${esc(task.error)}</div>` : ''; }
 function phaseText(phase,imageWait) {
   if(phase==='waiting_image'&&imageWait?.message)return imageWait.message;
   if(phase==='queued')return '等待阅卷资源…';
@@ -475,7 +486,7 @@ function materialFields(c) {
   return `<div class="fields-row">${field('科目','subject',c.subject,{optional:true,placeholder:'如数学'})}${field('年级','grade',c.grade,{optional:true,placeholder:'如初二'})}</div>${field('题型','questionType',c.questionType,{optional:true,placeholder:'如计算题、阅读简答、作文'})}${field('题目材料','material',c.material,{area:true,showLabel:true,optional:true,placeholder:'填写题干、阅读材料或题目背景。'})}`;
 }
 function scoringFields(c) {
-  return `<details class="advanced grading-section grading-scoring" data-section="scoring" data-detail="scoring"><summary><div><h2 class="grading-title">评分设置</h2><p class="hint">控制同一题请求ai阅卷的次数</p></div></summary><div class="grading-fields advanced-body">`+selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+(Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+`<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label><p class="hint">多轮评分和复评会增加请求次数。</p></div></details>`;
+  return `<details class="advanced grading-section grading-scoring" data-section="scoring" data-detail="scoring"><summary><div><h2 class="grading-title">评分设置</h2><p class="hint">控制同一题请求ai阅卷的次数</p></div></summary><div class="grading-fields advanced-body">`+selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+(Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+`<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label>`+selectField('置信度低于此值转人工复核','reviewBelow',String(Number(c.reviewBelow||0)),[['0','不检查置信度'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']])+`<p class="hint">模型自报置信度低于设定值时，这份答卷不填分，暂停并持续提示，等你核对后再继续。AI 主动要求复核时同样会暂停。</p></div></details>`;
 }
 function runtimeFields(c) {
   const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
@@ -527,7 +538,7 @@ function wizard(task) {
 }
 function monitorOverview(task) {
   const configuring=!running(task)&&needsConfiguration(task);
-  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading">${taskName(task,'h1')}</div>${configuring?'':`<p class="task-progress">${taskCountEditor(task)}</p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-page-actions">${pageOpenButton(task)}${button('复制任务','copy-task','task-neutral',`data-id="${task.id}"`)}</div><div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
+  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading">${taskName(task,'h1')}</div>${reviewCard(task)}${configuring?'':`<p class="task-progress">${taskCountEditor(task)}</p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-page-actions">${pageOpenButton(task)}${button('复制任务','copy-task','task-neutral',`data-id="${task.id}"`)}</div><div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
 }
 function monitorRecords(task) {
   return `<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div><section class="group-card"><div class="section-row"><h2 class="grading-title">阅卷记录</h2>${button('查看详情 '+svg('external-link',14),'records','text-button')}</div><div class="recent-records">${task.history.slice(-3).reverse().map((r,i)=>`<div class="recent-record"><span><strong>第 ${(task.historyCount??task.history.length)-i} 份</strong><small>${new Date(r.at).toLocaleTimeString()}</small></span><b>${esc(r.result.scores.join(' / '))} 分</b><small>${r.submissionState==='clicked'?'已点击提交':r.submissionState==='blocked'?'未点击提交':'待核对'}</small></div>`).join('')||'<p class="hint">暂无阅卷记录</p>'}</div></section>`;
@@ -900,6 +911,15 @@ async function action(name, node) {
     if(Object.keys(edits).length)await saveSettings();
     const back=settingsReturn||{view:'list',step:0,currentId:null,scroll:0};settingsReturn=null;
     await changeWizardPage(()=>{view=back.view;step=back.step;currentId=back.currentId;render();});scrollTaskTo(back.scroll);return;
+  }
+  if(name==='open-review-settings'){
+    const task=taskNow();
+    if(!task)return;
+    if(!canEditSection(task,'4')){toast('请先暂停任务');return;}
+    currentId=task.id;await save();sheet={section:'4'};fieldErrors.clear();render();
+    document.querySelector('#config-sheet [data-detail="scoring"]')?.setAttribute('open','');
+    document.querySelector('#config-sheet [data-field="reviewBelow"]')?.focus();
+    return;
   }
   if(name==='open-sheet'||name==='settings'||name==='quick-edit'){
     if(name==='settings'){
@@ -1445,7 +1465,22 @@ async function maybeShowFirstRunTour(){
   try{if((await chrome.storage.local.get(TOUR_KEY))[TOUR_KEY])return;}catch{return;}
   showFirstRunTour();
 }
+// The alarm rings until someone looks at the paused paper. Both the first open
+// and any later re-render on screen count, so it never rings at a teacher who is
+// already reading the review.
+let silencedReview='';
+function silenceReview(){
+  if(document.visibilityState!=='visible')return;
+  const task=taskNow();
+  if(!task?.review || silencedReview===task.id)return;
+  silencedReview=task.id;
+  void chrome.runtime.sendMessage({type:'STOP_REVIEW_ALERT',id:task.id}).catch(()=>{});
+}
+document.addEventListener('visibilitychange',silenceReview);
+const paint=render;
+render=()=>{paint();silenceReview();};
 await refresh(true);
+silenceReview();
 await maybeShowFirstRunTour();
 void initWebsiteInfo();
 

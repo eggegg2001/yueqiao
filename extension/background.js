@@ -11,7 +11,7 @@ import {locationStatus,setActiveLocation} from './lib/data-location.js';
 import {defaultTaskName,validateTaskName} from './lib/task-names.js';
 import {prepareRestart,startRunSession,runLimitReached,changeTaskTotal} from './lib/task-run.js';
 import {taskEntries,writeTask,readTask,listTasks,registerTask,removeTask,listTaskSummaries,taskIds} from './lib/task-store.js';
-import {playReviewAlert} from './lib/review-alert.js';
+import {playReviewAlert,stopReviewAlert} from './lib/review-alert.js';
 import {createWebsiteClient} from './lib/site-info.js';
 
 const runners = new Map(), runnerDone = new Map(), locks = new Map();
@@ -574,13 +574,14 @@ async function launch(task, mode) {
     if (!controller.signal.aborted) {
       const errorText=redact(scrubSecrets(error.message,task.config));
       await trace(task.id,'task','操作已停止',{原因:errorText,错误类型:error.name,堆栈:error.stack},'error');
-      await patch(task.id, { status: mode === 'run' ? 'paused' : 'draft', phase: 'error', error: errorText });
+      await patch(task.id, { status: mode === 'run' ? 'paused' : 'draft', phase: 'error', error: errorText, review: error.code === 'MANUAL_REVIEW_REQUIRED' ? {...error.review, at: Date.now()} : null });
       await log(task.id, `已停止：${errorText}`);
       await finishConversation(task.id, `已停止：${errorText}`);
       if(error.code==='MANUAL_REVIEW_REQUIRED'){
         try{
-          await playReviewAlert(crypto.randomUUID());
-          await trace(task.id,'task','已播放人工复核提示音',{提示音:'滴滴滴',次数:3},'success').catch(()=>{});
+          // Rings until the teacher handles this task, not just three times.
+          await playReviewAlert(task.id);
+          await trace(task.id,'task','开始播放人工复核提示音',{提示音:'持续提示，直到处理这份答卷',成分得分:error.review?.scores,置信度:error.review?.confidence},'success').catch(()=>{});
         }catch(alertError){
           await trace(task.id,'task','人工复核提示音播放失败',{原因:alertError.message},'warn').catch(()=>{});
         }
@@ -753,6 +754,7 @@ function cleanConfig(input, existing) {
     if(!(field in input)&&!sameModelConnection(ocr?ocrConfig(config):config,ocr?ocrConfig(existing):existing))config[field]='';
   }
   if(typeof input.reflectionEnabled==='boolean')config.reflectionEnabled=input.reflectionEnabled;
+  if('reviewBelow' in input){const value=Number(input.reviewBelow);config.reviewBelow=Number.isFinite(value)?Math.min(1,Math.max(0,value)):0;}
   return config;
 }
 function validDescriptor(target) {
@@ -904,6 +906,7 @@ async function handle(message, sender) {
       const turn = task.conversation?.find(item => item.id === message.turnId);
       return turn ? chatImages.get(`${task.id}:${turn.imageHash}`) || null : null;
     }
+    case 'STOP_REVIEW_ALERT': void stopReviewAlert(message.id).catch(()=>{});return { ok: true };
     case 'STATE': {
       const tab = await currentPage().catch(() => null);
       return { settings:publicSettings(await defaultSettings()),trash:(message.includeTrash===false?[]:await archivedTasks()).map(t=>({id:t.id,name:t.name,deletedAt:t.deletedAt,submitted:t.submitted,model:t.config.model})).sort((a,b)=>b.deletedAt-a.deletedAt),modelProfiles:(await savedModelProfiles()).map(publicModelProfile).sort((a,b)=>b.updatedAt-a.updatedAt), tasks: (message.compact?await Promise.all((await listTaskSummaries()).map(async t=>t.id===message.activeId?publicTask((await chrome.storage.local.get(keyOf(t.id)))[keyOf(t.id)]):t)):(await allTasks()).map(publicTask)).sort((a,b)=>b.createdAt-a.createdAt),
@@ -1069,13 +1072,13 @@ async function handle(message, sender) {
         if (task.keyTest?.signature !== await connectionSignature(task.config)) throw new Error('请先完成当前配置的 Key / 模型连接测试');
       }
       if (message.type === 'START' && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !(task.history.some(r=>r.id===task.trial.recordId&&r.submissionState==='clicked')||(await readRecord(task.id,task.trial.recordId))?.submissionState==='clicked'))) throw new Error('请先完成当前配置的试改并确认结果');
-      await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}) });
+      await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}),...{review:null} });
       void launch(task, message.type === 'START' ? 'run' : message.type === 'TRIAL' ? 'trial' : 'test');
       return;
     });
     case 'CANCEL_TEST': return lock('operations',async()=>{const task=await getTask(message.id);if(task.status!=='testing')return;const done=runnerDone.get(task.id);runners.get(task.id)?.abort(new DOMException('测试已取消','AbortError'));if(done)await done;return publicTask(await patch(task.id,{status:'draft',phase:'',error:''}));});
-    case 'PAUSE': return publicTask(await stopTask(message.id));
-    case 'FINISH': return publicTask(await stopTask(message.id, true));
+    case 'PAUSE': void stopReviewAlert(message.id).catch(()=>{});return publicTask(await stopTask(message.id));
+    case 'FINISH': void stopReviewAlert(message.id).catch(()=>{});return publicTask(await stopTask(message.id, true));
     case 'DELETE': return lock('operations', async () => {
       if(storageMaintenance)throw Error('正在迁移数据，请稍候');
       const task = await getTask(message.id);
@@ -1083,6 +1086,7 @@ async function handle(message, sender) {
       const done = runnerDone.get(task.id);
       if (done || activeStatuses.includes(task.status)) await stopTask(task.id, true);
       if (done) await done;
+      void stopReviewAlert(task.id).catch(()=>{});
       await stopPicking(await getTask(task.id));
       await clearMarks(task);
       const snapshot=publicTask(await getTask(task.id));

@@ -222,7 +222,7 @@ test('an identical prior image remains protected even if a different node or URL
 });
 import {connectionSignature,trialSignature,updateValidation} from '../extension/lib/validation.js';
 import {defaultTaskName,validateTaskName} from '../extension/lib/task-names.js';
-import { DEFAULT_CONFIG, apiUrl, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, redact } from '../extension/lib/core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, redact } from '../extension/lib/core.js';
 const config = { ...DEFAULT_CONFIG, maxScore:10, reference:'参考答案', rubric:'观点 4 分，分析 6 分', model:'vision-test', apiKey:'test-key', imageTarget:{}, scoreTargets:[{}], submitTarget:{} };
 const good = { student_answer:'他说："{并非指令}"。', feedback:'观点完整，分析缺一个要点。', scores:[8], confidence:.9, needs_review:false };
 
@@ -293,6 +293,41 @@ test('requires numeric score values, correct count and total while accepting dec
   assert.throws(() => parseResult(JSON.stringify({ ...good, confidence:'0.8' }),config),/confidence/);
 });
 
+test('a review pause keeps the score and confidence the model did return', () => {
+  const asked = { ...good, needs_review:true, student_answer:'3~6秒', feedback:'识别度低，建议复核', scores:[0], confidence:0.42 };
+  try { parseResult(JSON.stringify(asked), config); throw Error('should have asked for review'); }
+  catch (error) {
+    assert.equal(error.code, 'MANUAL_REVIEW_REQUIRED');
+    assert.deepEqual(error.review.scores, [0]);
+    assert.equal(error.review.confidence, 0.42);
+    assert.equal(error.review.student_answer, '3~6秒');
+    assert.equal(error.review.reason, '识别度低，建议复核');
+  }
+  // Missing or malformed fields degrade to "not given" instead of failing the pause.
+  try { parseResult(JSON.stringify({ needs_review:true, feedback:'看不清', scores:'x', confidence:9 }), config); }
+  catch (error) { assert.deepEqual(error.review.scores, []); assert.equal(error.review.confidence, null); }
+});
+
+test('the confidence floor pauses before filling and is validated', async () => {
+  const original=globalThis.fetch;
+  try{
+    globalThis.fetch=async()=>Response.json({choices:[{message:{content:JSON.stringify({...good,confidence:.42})}}]});
+    const signal=()=>new AbortController().signal;
+    const image={dataUrl:'data:image/png;base64,dGVzdA=='};
+    // 0 means "off": the paper is filled as before.
+    assert.equal((await grade({...config,reviewBelow:0},image,signal())).scores[0],8);
+    assert.equal((await grade({...config,reviewBelow:.4},image,signal())).scores[0],8);
+    await assert.rejects(grade({...config,reviewBelow:.8},image,signal()),error=>{
+      assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
+      assert.deepEqual(error.review.scores,[8]);
+      assert.equal(error.review.confidence,.42);
+      assert.match(error.review.reason,/42%.*80%/);
+      return true;
+    });
+    assert.throws(()=>validateConfig({...config,reviewBelow:1.4}),/置信度/);
+  } finally { globalThis.fetch=original; }
+});
+
 test('grading and reflection propagate manual-review alerts without grading further rounds',async()=>{
   const original=globalThis.fetch;
   try{
@@ -319,6 +354,42 @@ test('normalizes API endpoints and rejects credential-bearing or non-http URLs',
   assert.equal(apiUrl({...config,baseUrl:'https://gateway.test/v3/models'}),'https://gateway.test/v3/chat/completions');
   assert.equal(apiUrl({...config,provider:'spark',model:'xf-spark-x2-flash',baseUrl:'https://gateway.test/v3/responses'}),'https://gateway.test/v3/responses');
   for (const baseUrl of ['file:///tmp','https://user:pass@example.com','https://x.com?key=abc']) assert.throws(() => apiUrl({ ...config,baseUrl }));
+});
+
+test('relay model discovery falls back to the versioned path and reports non-JSON replies', async () => {
+  const original = globalThis.fetch, seen = [];
+  try {
+    globalThis.fetch = async url => {
+      seen.push(String(url));
+      if (String(url).endsWith('/v1/models')) return { ok:true, headers:new Headers({'content-type':'application/json'}), json:async () => ({ data:[{id:'gpt-4o'},{id:'claude-3-7-sonnet'}] }) };
+      return { ok:false, status:404, headers:new Headers(), json:async () => ({}) };
+    };
+    assert.deepEqual(await listModels({ ...config, provider:'relay', baseUrl:'relay.example.com' }), ['gpt-4o','claude-3-7-sonnet']);
+    assert.deepEqual(seen, ['https://relay.example.com/models','https://relay.example.com/v1/models']);
+
+    seen.length = 0;
+    globalThis.fetch = async url => {
+      seen.push(String(url));
+      return { ok:true, headers:new Headers(), json:async () => { throw SyntaxError('Unexpected token <'); } , text:async()=>'<html>' };
+    };
+    await assert.rejects(listModels({ ...config, provider:'relay', baseUrl:'relay.example.com/v1' }), /不是 JSON/);
+    assert.deepEqual(seen, ['https://relay.example.com/v1/models']);
+
+    seen.length = 0;
+    globalThis.fetch = async () => ({ ok:false, status:401, headers:new Headers(), json:async () => ({ error:{ code:'invalid_api_key' } }) });
+    await assert.rejects(listModels({ ...config, provider:'relay', baseUrl:'relay.example.com' }), /Key 与访问权限/);
+  } finally { globalThis.fetch = original; }
+});
+
+test('relay addresses work without scheme or version path', () => {
+  assert.equal(apiUrl({...config,provider:'relay',baseUrl:'relay.example.com'}),'https://relay.example.com/chat/completions');
+  assert.equal(apiUrl({...config,provider:'relay',baseUrl:'relay.example.com/'},'models'),'https://relay.example.com/models');
+  assert.equal(apiUrl({...config,provider:'relay',baseUrl:'relay.example.com/v1'},'models'),'https://relay.example.com/v1/models');
+  assert.deepEqual(modelListUrls({...config,provider:'relay',baseUrl:'relay.example.com'}),['https://relay.example.com/models','https://relay.example.com/v1/models']);
+  assert.deepEqual(modelListUrls({...config,provider:'relay',baseUrl:'https://relay.example.com/v1'}),['https://relay.example.com/v1/models']);
+  assert.deepEqual(modelListUrls({...config,provider:'relay',baseUrl:'https://relay.example.com/api/v3'}),['https://relay.example.com/api/v3/models']);
+  assert.deepEqual(modelListUrls({...config,provider:'relay',baseUrl:'https://relay.example.com/v1/chat/completions'}),['https://relay.example.com/v1/models']);
+  assert.deepEqual(modelListUrls({...config,provider:'ollama',baseUrl:'http://127.0.0.1:11434'}),['http://127.0.0.1:11434/api/tags']);
 });
 
 test('Responses uses input_text/input_image and reads final assistant output without reasoning or tool calls',async()=>{

@@ -81,7 +81,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   if(config.gradingMode==='ocr') {
     const response=await exchange(0,buildOcrPrompt(),{stage:'ocr',config:ocrConfig(config),image});
     const value=jsonObjects(response.text).filter(v=>v && ('student_answer' in v || 'needs_review' in v)).at(-1);
-    if(value?.needs_review===true) throw new ManualReviewError(value.feedback || '无法可靠识别学生作答');
+    if(value?.needs_review===true) throw new ManualReviewError(value.feedback || '无法可靠识别学生作答',{reason:String(value.feedback||'').slice(0,2000),scores:[],confidence:null,student_answer:typeof value.student_answer==='string'?value.student_answer.slice(0,20000):''});
     if(!value || typeof value.student_answer!=='string' || typeof value.needs_review!=='boolean' || typeof value.feedback!=='string' || !value.feedback.trim()) throw new Error('识别模型未返回有效的学生作答 JSON');
     studentText=value.student_answer;
   }
@@ -102,7 +102,14 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
     }
     results.push(result);
   }
-  return {...aggregateResults(results,config),...(studentText!==null?{ocrText:studentText}:{})};
+  const final={...aggregateResults(results,config),...(studentText!==null?{ocrText:studentText}:{})};
+  // A teacher-set confidence floor pauses the paper before anything is filled.
+  const threshold=Number(config.reviewBelow||0);
+  if(threshold>0 && final.confidence<threshold) throw new ManualReviewError(
+    `模型自报置信度 ${Math.round(final.confidence*100)}%，低于你设定的 ${Math.round(threshold*100)}%，未填分。`,
+    {reason:`模型自报置信度 ${Math.round(final.confidence*100)}%，低于你设定的 ${Math.round(threshold*100)}%，未填分。`,scores:final.scores,confidence:final.confidence,student_answer:final.student_answer||'',feedback:final.feedback||'',threshold}
+  );
+  return final;
 }
 
 export async function listModels(config,signal=new AbortController().signal) {

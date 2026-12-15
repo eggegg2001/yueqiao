@@ -2,10 +2,14 @@ import { PROVIDERS, modelInfo, imageCapable, requiresKey, resolveModelConfig, oc
 export { PROVIDERS } from './models.js';
 
 export class ManualReviewError extends Error {
-  constructor(reason){
+  // The model usually answers with a usable score and a confidence even when it
+  // asks for review. Pausing discards that answer, so keep it on the error and
+  // show it, otherwise the teacher sees a reason with no number to check.
+  constructor(reason, detail = {}){
     super(`需要人工复核：${String(reason).slice(0,300)}`);
     this.name='ManualReviewError';
     this.code='MANUAL_REVIEW_REQUIRED';
+    this.review = { reason: String(reason).slice(0,2000), ...detail };
   }
 }
 
@@ -16,6 +20,9 @@ export const DEFAULT_CONFIG = {
   rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null,
   subject:'', grade:'', questionType:'', examples:'', otherRequirements:'',
   gradingMode:'image', reflectionEnabled:false, aggregation:'average',
+  // Below this self-reported confidence the paper goes to a teacher instead of
+  // being filled. 0 turns the check off, which is the previous behaviour.
+  reviewBelow: 0,
   ocrProvider:'qwen', ocrBaseUrl:PROVIDERS.qwen.url, ocrModel:PROVIDERS.qwen.model, ocrApiKey:'', ocrKeyVersion:'',
 };
 
@@ -60,6 +67,8 @@ export function validateConfig(c,{runtime=true}={}) {
   validateModelSettings(c,true);
   if (![1, 2, 3].includes(Number(c.rounds))) throw new Error('每题评分次数应为 1～3 次');
   if (!['average','median','min','max','mode'].includes(c.aggregation || 'average')) throw new Error('多轮合分方式无效');
+  const reviewBelow=Number(c.reviewBelow||0);
+  if(!Number.isFinite(reviewBelow) || reviewBelow<0 || reviewBelow>1) throw new Error('置信度复核条件应为 0～1 之间的数值');
   for (const [key, min, maxValue] of [['requestTimeout', 10, 240], ['cardDelay', 1, 60], ['nextTimeout', 5, 1800]]) {
     if(!runtime && key!=='requestTimeout')continue;
     if (!Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);
@@ -114,12 +123,21 @@ export function validateScores(scores, c) {
   return scores;
 }
 
+// Keep whatever the model did return so the review card can show a number and a
+// confidence instead of only prose. Never validated here: these values are shown
+// to a teacher, not filled into the page.
+export function reviewDetail(v){
+  const scores=Array.isArray(v.scores)?v.scores.filter(s=>typeof s==='number'&&Number.isFinite(s)):typeof v.score==='number'&&Number.isFinite(v.score)?[v.score]:[];
+  const confidence=typeof v.confidence==='number'&&Number.isFinite(v.confidence)&&v.confidence>=0&&v.confidence<=1?v.confidence:null;
+  return { scores, confidence, student_answer: typeof v.student_answer==='string'?v.student_answer.slice(0,20000):'' };
+}
+
 export function parseResult(text, c) {
   const candidates = jsonObjects(text).filter(v => v && ('scores' in v || 'score' in v || v.needs_review === true));
   if (!candidates.length) throw new Error('AI 未返回完整的评分 JSON，请检查模型和提示词');
   const v = candidates.at(-1);
   if (typeof v.needs_review !== 'boolean') throw new Error('AI 返回的 needs_review 必须是 true 或 false');
-  if (v.needs_review === true) throw new ManualReviewError(v.feedback || '模型无法可靠识别当前图片');
+  if (v.needs_review === true) throw new ManualReviewError(v.feedback || '模型无法可靠识别当前图片', reviewDetail(v));
   const scores = v.scores ?? (c.scoreTargets.length === 1 ? [v.score] : null);
   validateScores(scores, c);
   if (typeof v.student_answer !== 'string' || typeof v.feedback !== 'string' || !v.feedback.trim()) throw new Error('AI 回复缺少学生作答或有效评分理由');

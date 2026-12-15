@@ -134,6 +134,16 @@ select { text-overflow: ellipsis; }
 .callout { padding: 12px; margin-block: 16px; border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--muted); }
 .callout.error { color: var(--danger); background: var(--danger-soft); overflow-wrap: anywhere; }
 .callout.warn { color: #916b26; }
+/* Manual review: a paused paper is not a plain failure, so show the number the
+   model did return and where the condition that stopped it is set. */
+.review-card { display: grid; gap: 8px; }
+.review-card .review-title { font-size: 13px; font-weight: 600; }
+.review-numbers { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; font-weight: 600; }
+.review-split, .review-label, .review-reason, .review-action { margin: 0; }
+.review-label { font-size: 12px; color: var(--muted); }
+.review-answer { max-block-size: 120px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: var(--paper); color: var(--ink); }
+.review-action { font-size: 12px; color: var(--muted); }
+.review-action a { color: var(--danger); text-decoration: underline; text-underline-offset: 3px; margin-inline-start: 4px; }
 .review { margin-block: 16px; }
 .stat strong { display: block; font-size: 20px; line-height: 1.5; font-weight: 500; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 12px; color: var(--muted); }
