@@ -104,7 +104,7 @@ select { text-overflow: ellipsis; }
 .platform-confirm { display:grid; gap:10px; margin-block:16px 8px; }
 .platform-confirm .step-actions { margin-inline-start:0; }
 /* The grading site autofills its own submit button; the whole flow assumes the user clicks 提交. */
-.platform-warning { margin:0; justify-self:start; color:var(--danger); font-size:13px; font-weight:600; line-height:1.5; }
+.platform-warning { margin:0 0 4px; color:var(--danger); font-size:13px; font-weight:600; line-height:1.5; }
 .platform-targets[aria-disabled=true] { opacity:.5; }
 .platform-intro { margin-block-end:20px; }
 .grading-example { display: block; inline-size: 100%; block-size: auto; padding: 0; border: .5px solid var(--line); border-radius: 6px; background: var(--paper); }

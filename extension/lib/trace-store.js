@@ -40,7 +40,9 @@ export const writeRuntime=(id,value)=>putEntry('runtime',{...value,id});
 export async function removeRuntime(id){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('runtime','readwrite');tx.objectStore('runtime').delete(id);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});}
 function logIndex(event){return {...event,grading:['run','trial'].includes(event.mode)?1:0,task:event.task||event.details?.taskName||event.details?.taskId||event.taskId||'扩展',search:event.search||JSON.stringify(event).toLocaleLowerCase()};}
 function recordHashIndex(stored,value){
-  if(value.submissionState==='blocked'||value.status==='blocked'){stored.blockedImageHash=value.imageHash||value.blockedImageHash;delete stored.imageHash;}
+  // A reviewed paper was never filled, so it must stay retryable: keep its hash
+  // out of the reservation index exactly like a pre-click refusal.
+  if(value.submissionState==='blocked'||value.submissionState==='review'||value.status==='blocked'){stored.blockedImageHash=value.imageHash||value.blockedImageHash;delete stored.imageHash;}
   return stored;
 }
 export async function saveRecord(taskId,record,index){

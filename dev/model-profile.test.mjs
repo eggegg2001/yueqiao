@@ -39,7 +39,7 @@ test('remote catalogue updates are unsupported and cannot make a network request
   finally{globalThis.fetch=original;}
 });
 
-test('review alerts play three tones once per event, queue concurrent tasks and release audio resources',async()=>{
+test('review alerts ring until stopped, one alarm at a time, then release the audio context',async()=>{
   let audioListener,active=0,peak=0,tones=0,closed=0;
   class AudioContext {
     state='running';currentTime=0;destination={};
@@ -47,14 +47,34 @@ test('review alerts play three tones once per event, queue concurrent tasks and 
     async resume(){}
     async close(){active--;closed++;}
     createOscillator(){return {frequency:{},connect(){},start(){tones++;},stop(){}};}
-    createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){}},connect(){}};}
+    createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
   }
+  // Time is driven by the test: every pause is queued and released on demand, so
+  // the loop cannot run away and the process always ends.
+  const timers=[];
+  const flush=async()=>{const queued=timers.splice(0);queued.forEach(fn=>fn());await new Promise(resolve=>setImmediate(resolve));};
   const source=await readFile(new URL('../extension/review-alert.js',import.meta.url),'utf8');
-  runInNewContext(source,{AudioContext,setTimeout:(fn,ms)=>setTimeout(fn,ms===900?1:ms),clearTimeout,chrome:{runtime:{id:'test',onMessage:{addListener(fn){audioListener=fn;}}}}});
-  const play=eventId=>new Promise(resolve=>audioListener({target:'review-alert',type:'PLAY_REVIEW_ALERT',eventId},{id:'test'},resolve));
-  const responses=await Promise.all([play('a'),play('a'),play('b')]);
-  assert.ok(responses.every(r=>r.ok));assert.equal(tones,6);assert.equal(peak,1);assert.equal(active,0);assert.equal(closed,2);
-  await play('a');assert.equal(tones,6);
+  runInNewContext(source,{AudioContext,setTimeout:(fn)=>{timers.push(fn);return 1;},clearTimeout(){},chrome:{runtime:{id:'test',onMessage:{addListener(fn){audioListener=fn;}}}}});
+  const send=(type,eventId)=>new Promise(resolve=>audioListener({target:'review-alert',type,eventId},{id:'test'},resolve));
+  assert.equal((await send('PLAY_REVIEW_ALERT','a')).ok,true);
+  assert.equal(active,1,'an audio context opens for the alarm');
+  // Three notes per burst, and it must keep going instead of beeping once.
+  await flush();
+  const firstBurst=tones;
+  assert.ok(firstBurst>0,'the alarm sounds');
+  await flush();
+  assert.ok(tones>firstBurst,'the alarm repeats');
+  // A second paper replaces the first alarm instead of stacking two of them.
+  assert.equal((await send('PLAY_REVIEW_ALERT','b')).ok,true);
+  assert.equal(peak,1,'only one audio context is ever running');
+  await send('STOP_REVIEW_ALERT','b');
+  await flush();
+  const settled=tones;
+  await flush();
+  assert.equal(tones,settled,'stopping ends the alarm');
+  assert.equal(active,0,'the audio context is released');
+  assert.ok(closed>=1);
+  assert.equal((await send('STOP_REVIEW_ALERT','b')).ok,true,'stopping twice is harmless');
 });
 
 const config={...DEFAULT_CONFIG,provider:'deepseek',baseUrl:'https://api.deepseek.com/v1',model:'deepseek-flash',apiKey:'test-key',maxScore:6,reference:'13千米',rubric:'答对得6分',limit:20,cardDelay:2,nextTimeout:120,imageTarget:{chain:['img']},scoreTargets:[{chain:['input']}],submitTarget:{chain:['button']}};

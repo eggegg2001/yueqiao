@@ -23,3 +23,48 @@ export async function stopReviewAlert(eventId){
   await chrome.runtime.sendMessage({target:'review-alert',type:'STOP_REVIEW_ALERT',eventId}).catch(()=>{});
   await closeDocument();
 }
+
+// The sidebar can be closed with the window, so the alarm has to be visible on
+// the browser itself: a badged icon and a system notification that survives until
+// the teacher deals with the paper.
+const BADGE='!';
+export async function showReviewBadge(text=BADGE){
+  try{
+    await chrome.action.setBadgeBackgroundColor({color:'#b42318'});
+    await chrome.action.setBadgeText({text});
+    await chrome.action.setTitle({title:text?'阅桥：有答卷等待人工复核':'打开阅桥'});
+  }catch{}
+}
+export async function clearReviewBadge(){
+  try{
+    await chrome.action.setBadgeText({text:''});
+    await chrome.action.setTitle({title:'打开阅桥'});
+  }catch{}
+}
+// Blink a few times so the change catches the eye, then leave it lit.
+export async function blinkReviewBadge(times=6){
+  for(let i=0;i<times;i++){
+    await showReviewBadge(i%2?'':BADGE);
+    await new Promise(resolve=>setTimeout(resolve,600));
+  }
+  await showReviewBadge();
+}
+export async function notifyReview(taskId,title,message){
+  try{
+    await chrome.notifications.create(`review-${taskId}`,{
+      type:'basic',iconUrl:'icons/yueqiao-128.png',title,message,
+      // Stays in the system tray until the teacher dismisses or opens it.
+      requireInteraction:true,priority:2,
+      buttons:[{title:'打开阅桥'}],
+    });
+  }catch{}
+}
+export async function clearReviewNotification(taskId){
+  try{if(taskId)await chrome.notifications.clear(`review-${taskId}`);}catch{}
+}
+export async function reviewSoundEnabled(){
+  try{const stored=await chrome.storage.local.get('reviewSound');return stored.reviewSound!==false;}catch{return true;}
+}
+export async function setReviewSound(enabled){
+  await chrome.storage.local.set({reviewSound:enabled!==false});
+}

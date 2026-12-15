@@ -11,7 +11,30 @@ import {locationStatus,setActiveLocation} from './lib/data-location.js';
 import {defaultTaskName,validateTaskName} from './lib/task-names.js';
 import {prepareRestart,startRunSession,runLimitReached,changeTaskTotal} from './lib/task-run.js';
 import {taskEntries,writeTask,readTask,listTasks,registerTask,removeTask,listTaskSummaries,taskIds} from './lib/task-store.js';
-import {playReviewAlert,stopReviewAlert} from './lib/review-alert.js';
+import {playReviewAlert,stopReviewAlert,showReviewBadge,clearReviewBadge,blinkReviewBadge,notifyReview,clearReviewNotification,reviewSoundEnabled} from './lib/review-alert.js';
+
+// The alarm belongs to the extension chrome, not to the panel: the sidebar can be
+// closed or the tab in the background when a paper stops for review.
+const reviewAlarms=new Set(), silencedReviews=new Set();
+async function startReviewAlarm(task,detail){
+  reviewAlarms.add(task.id);
+  void notifyReview(task.id,'需要人工复核',`任务「${task.name}」有一份答卷没有填分，打开阅桥核对。`);
+  if(silencedReviews.has(task.id))return;
+  void blinkReviewBadge();
+  if(!await reviewSoundEnabled())return;
+  await playReviewAlert(task.id);
+}
+async function stopReviewAlarm(id){
+  const ids=id?[id]:[...reviewAlarms];
+  for(const taskId of ids){
+    reviewAlarms.delete(taskId);
+    silencedReviews.add(taskId);
+    await stopReviewAlert(taskId).catch(()=>{});
+    await clearReviewNotification(taskId);
+  }
+  // Only clear the icon when no other task is still waiting.
+  if(!reviewAlarms.size)await clearReviewBadge();
+}
 import {createWebsiteClient} from './lib/site-info.js';
 
 const runners = new Map(), runnerDone = new Map(), locks = new Map();
@@ -237,8 +260,24 @@ async function gradeWithConversation(task, image, signal, mode) {
   } catch (error) {
     if (turnId) await updateTurn(task.id, turnId, { state: signal.aborted ? 'cancelled' : 'error',
       completedAt: Date.now(), error: signal.aborted ? '请求已取消，未使用迟到的 AI 回复。' : redact(scrubSecrets(error.message,task.config)) });
+    if(error.code==='MANUAL_REVIEW_REQUIRED' && image.recordId && !signal.aborted) await saveReviewRecord(task,image,mode,error.review);
     throw error;
   }
+}
+
+// The reviewed paper keeps its AI answer and its image; the record is what the
+// teacher checks later, so it must exist even though nothing was submitted.
+async function saveReviewRecord(task,image,mode,detail){
+  const latest=await getTask(task.id);
+  const index=(latest.historyCount??latest.history.length)+1;
+  const record={mode,id:image.recordId,at:Date.now(),imageHash:image.hash,maxScore:task.config.maxScore,
+    hasArchive:Boolean(image.recordId),
+    result:{scores:Array.isArray(detail?.scores)?detail.scores:[],confidence:typeof detail?.confidence==='number'?detail.confidence:null,
+      student_answer:detail?.student_answer||'',feedback:detail?.reason||'',needs_review:true},
+    submissionState:'review'};
+  await saveRecord(task.id,record,index);
+  await patch(task.id,{historyCount:index,historyVersion:1,history:[...(latest.history||[]),record].slice(-3),
+    reviewRecordId:record.id,reviewRecordIndex:index,reviewImageHash:image.hash});
 }
 function publicTask(task) {
   const {conversation,consoleEvents,consoleImage,logs,latest,...snapshot}=task;
@@ -261,6 +300,19 @@ const ready = (async () => {
   // Discard obsolete catalogue caches; bundled presets are the only catalogue source.
   await chrome.storage.local.remove('networkModelCatalog');
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  // A notification or the badged icon must land on the paper that is waiting.
+  const openReview=async taskId=>{
+    await chrome.storage.local.set({pendingReviewTask:taskId});
+    try{
+      const task=await getTask(taskId);
+      if(task?.tabId!=null)await chrome.tabs.update(task.tabId,{active:true}).catch(()=>{});
+      const win=task?.tabId!=null?(await chrome.tabs.get(task.tabId)).windowId:null;
+      await chrome.sidePanel.open(win!=null?{windowId:win}:{});
+    }catch{}
+  };
+  // Tests and older builds may not expose the notifications API.
+  chrome.notifications?.onClicked.addListener(id=>{if(id.startsWith('review-'))void openReview(id.slice(7));});
+  chrome.notifications?.onButtonClicked.addListener((id,index)=>{if(id.startsWith('review-')&&index===0)void openReview(id.slice(7));});
   const migrateImageTimeout=!(await chrome.storage.local.get('imageTimeoutMigrated')).imageTimeoutMigrated;
   for (const id of startupIds) {
     let task=await getTask(id);
@@ -578,13 +630,9 @@ async function launch(task, mode) {
       await log(task.id, `已停止：${errorText}`);
       await finishConversation(task.id, `已停止：${errorText}`);
       if(error.code==='MANUAL_REVIEW_REQUIRED'){
-        try{
-          // Rings until the teacher handles this task, not just three times.
-          await playReviewAlert(task.id);
-          await trace(task.id,'task','开始播放人工复核提示音',{提示音:'持续提示，直到处理这份答卷',成分得分:error.review?.scores,置信度:error.review?.confidence},'success').catch(()=>{});
-        }catch(alertError){
-          await trace(task.id,'task','人工复核提示音播放失败',{原因:alertError.message},'warn').catch(()=>{});
-        }
+        // Rings until the teacher handles this task, not just three times.
+        await startReviewAlarm(task,error.review).catch(alertError=>trace(task.id,'task','人工复核提示失败',{原因:alertError.message},'warn'));
+        await trace(task.id,'task','已发出人工复核提示',{提示音:'持续提示，直到处理这份答卷',成分得分:error.review?.scores,置信度:error.review?.confidence},'success').catch(()=>{});
       }
     }
   } finally {
@@ -660,12 +708,15 @@ async function submitGraded(task,image,result,signal,mode){
     if (verified.hash !== image.hash || verified.documentToken !== image.documentToken) throw new Error('填分后答题图片已变化，未点击提交');
     const submitContext = await dom(task, task.config.submitTarget, 'CHECK_DOM',{},signal);
     signal.throwIfAborted();
-    const record = { mode, id: image.recordId || crypto.randomUUID(), at: Date.now(), imageHash: image.hash, maxScore:gradingConfig.maxScore,hasArchive:Boolean(image.recordId), result, submissionState: 'pending' };
+    // A reviewed paper that is graded again keeps its row instead of adding a second one.
+    const reuseReview=task.reviewRecordId && task.reviewImageHash===image.hash;
+    const record = { mode, id: reuseReview?task.reviewRecordId:(image.recordId || crypto.randomUUID()), at: Date.now(), imageHash: image.hash, maxScore:gradingConfig.maxScore,hasArchive:Boolean(image.recordId), result, submissionState: 'pending' };
     if(!image.archive?.local)await savePaperResult(task.id,record);
     // Mark the image consumed BEFORE the irreversible click. Pending is never replayed.
-    const historyCount=(task.historyCount??task.history.length)+1;
+    const historyCount=reuseReview?(task.reviewRecordIndex??task.historyCount):(task.historyCount??task.history.length)+1;
+    const nextHistory=reuseReview?[...task.history.filter(r=>r.id!==record.id),record]:[...task.history,record];
     await saveRecord(task.id,record,historyCount);
-    task = {...await patch(task.id, { phase: 'submitting',historyCount,historyVersion:1,history: [...task.history,record].slice(-3) }),config:gradingConfig};
+    task = {...await patch(task.id, { phase: 'submitting',historyCount,historyVersion:1,history:nextHistory.slice(-3),reviewRecordId:null,reviewRecordIndex:null,reviewImageHash:null }),config:gradingConfig};
     await trace(task.id,'submit','已持久化待提交记录，随后只点击一次',{记录:record.id,imageHash:image.hash},'start');
     let clickStarted=false;
     try{
@@ -906,7 +957,14 @@ async function handle(message, sender) {
       const turn = task.conversation?.find(item => item.id === message.turnId);
       return turn ? chatImages.get(`${task.id}:${turn.imageHash}`) || null : null;
     }
-    case 'STOP_REVIEW_ALERT': void stopReviewAlert(message.id).catch(()=>{});return { ok: true };
+    case 'STOP_REVIEW_ALERT': void stopReviewAlarm(message.id);return { ok: true };
+    case 'RESUME_REVIEW_ALERT': {
+      // Turning the sound back on while a paper is already waiting rings now.
+      if(!await reviewSoundEnabled())return { ok: true };
+      const waiting=(await allTasks()).find(t=>t.review&&reviewAlarms.has(t.id));
+      if(waiting)void playReviewAlert(waiting.id).catch(()=>{});
+      return { ok: true };
+    }
     case 'STATE': {
       const tab = await currentPage().catch(() => null);
       return { settings:publicSettings(await defaultSettings()),trash:(message.includeTrash===false?[]:await archivedTasks()).map(t=>({id:t.id,name:t.name,deletedAt:t.deletedAt,submitted:t.submitted,model:t.config.model})).sort((a,b)=>b.deletedAt-a.deletedAt),modelProfiles:(await savedModelProfiles()).map(publicModelProfile).sort((a,b)=>b.updatedAt-a.updatedAt), tasks: (message.compact?await Promise.all((await listTaskSummaries()).map(async t=>t.id===message.activeId?publicTask((await chrome.storage.local.get(keyOf(t.id)))[keyOf(t.id)]):t)):(await allTasks()).map(publicTask)).sort((a,b)=>b.createdAt-a.createdAt),
@@ -1071,14 +1129,18 @@ async function handle(message, sender) {
         validateConfig(task.config,{runtime:message.type==='START'});
         if (task.keyTest?.signature !== await connectionSignature(task.config)) throw new Error('请先完成当前配置的 Key / 模型连接测试');
       }
-      if (message.type === 'START' && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !(task.history.some(r=>r.id===task.trial.recordId&&r.submissionState==='clicked')||(await readRecord(task.id,task.trial.recordId))?.submissionState==='clicked'))) throw new Error('请先完成当前配置的试改并确认结果');
-      await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}),...{review:null} });
+      // Editing the reference answer mid-run must not throw the run away: the trial
+      // gate only applies before a task has produced its first record.
+      const started=(task.submitted||0)>0 || (task.history||[]).length>0;
+      if (message.type === 'START' && !started && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !(task.history.some(r=>r.id===task.trial.recordId&&r.submissionState==='clicked')||(await readRecord(task.id,task.trial.recordId))?.submissionState==='clicked'))) throw new Error('请先完成当前配置的试改并确认结果');
+      silencedReviews.delete(task.id);
+      await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}),...{review:null},...{} });
       void launch(task, message.type === 'START' ? 'run' : message.type === 'TRIAL' ? 'trial' : 'test');
       return;
     });
     case 'CANCEL_TEST': return lock('operations',async()=>{const task=await getTask(message.id);if(task.status!=='testing')return;const done=runnerDone.get(task.id);runners.get(task.id)?.abort(new DOMException('测试已取消','AbortError'));if(done)await done;return publicTask(await patch(task.id,{status:'draft',phase:'',error:''}));});
-    case 'PAUSE': void stopReviewAlert(message.id).catch(()=>{});return publicTask(await stopTask(message.id));
-    case 'FINISH': void stopReviewAlert(message.id).catch(()=>{});return publicTask(await stopTask(message.id, true));
+    case 'PAUSE': void stopReviewAlarm(message.id);return publicTask(await stopTask(message.id));
+    case 'FINISH': void stopReviewAlarm(message.id);return publicTask(await stopTask(message.id, true));
     case 'DELETE': return lock('operations', async () => {
       if(storageMaintenance)throw Error('正在迁移数据，请稍候');
       const task = await getTask(message.id);
@@ -1086,7 +1148,7 @@ async function handle(message, sender) {
       const done = runnerDone.get(task.id);
       if (done || activeStatuses.includes(task.status)) await stopTask(task.id, true);
       if (done) await done;
-      void stopReviewAlert(task.id).catch(()=>{});
+      void stopReviewAlarm(task.id);
       await stopPicking(await getTask(task.id));
       await clearMarks(task);
       const snapshot=publicTask(await getTask(task.id));

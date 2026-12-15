@@ -67,7 +67,7 @@ let selectingProfile = null;
 let modelEditor=null;
 let settingsReturn=null;
 let settingsTab='models';
-let storageSettings=null;
+let storageSettings=null, reviewSound=true;
 let websiteInfo={},websiteChecking=false,dismissedUpdate='';
 function updateDot(){return `<span class="update-dot" aria-hidden="true"${websiteInfo.hasUpdate?'':' hidden'}></span>`;}
 function websiteDate(value){const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString():'';}
@@ -254,7 +254,7 @@ function savedConnections(c) {
 }
 function modelPage(task,c) {
   const form=editingModels.has(currentId) || !(state.modelProfiles || []).length;
-  return `${form?`<section class="group-card ai-model-card"><h2 class="grading-title">配置AI模型</h2>${state.modelProfiles?.length?button('选择已保存的AI','show-model-list','text-button'):''}${modelForm(c)}</section>`:savedConnections(c)}${scoringFields(c)}<div class="model-test-slot">${modelTestRow(task,c)}</div>`;
+  return `${form?`<section class="group-card ai-model-card"><h2 class="grading-title">配置AI模型</h2>${state.modelProfiles?.length?button('选择已保存的AI','show-model-list','text-button'):''}${modelForm(c)}</section>`:savedConnections(c)}<div class="model-test-slot">${modelTestRow(task,c)}</div>`;
 }
 function modelTestRow(task,c) {
   return validConnection(task)?`<span class="connection-badge">${svg('check',14)} 连接成功</span>`:'';
@@ -310,6 +310,17 @@ async function discover(ocr=false,quiet=false) {
     }
   }catch(error){discoveredModels.set(k,{...(discoveredModels.get(k)||{}),error:error.message});if(!quiet)toast(error.message);}
   finally{modelLoads.delete(k);const again=modelReloads.get(k);modelReloads.delete(k);if(currentId===id)render();if(again && currentId===again.id)void discover(again.ocr,again.quiet);}
+}
+// Trial cannot run before the connection is tested, so open AI settings and mark
+// the step that still has to happen instead of leaving the teacher on a dead end.
+async function openAiForRepair(message){
+  sheet={section:'4'};fieldErrors.clear();render();
+  const scope=document.querySelector('#config-sheet');
+  scope?.querySelector('.ai-model-card,.config-summaries')?.classList.add('needs-attention');
+  fieldErrors.push(['test',message || '请先完成连接测试，成功后继续']);
+  render();
+  syncFieldErrors({animate:true,locate:true});
+  toast('请先完成连接测试');
 }
 function reviewCard(task) {
   const r=task.review;
@@ -462,15 +473,15 @@ function aboutPage(){
 }
 function settingsPage(){
   const label=settingsTabs.find(([id])=>id===settingsTab)[1];
-  const content=settingsTab==='about'?aboutPage():settingsTab==='models'?settingsModels():settingsTab==='storage'?`<section class="group-card"><h2 class="grading-title">储存位置</h2><p class="hint">阅卷记录（包括答题卡图片）、运行日志的储存位置。</p><p class="storage-current-path" title="${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}">${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}</p><div class="storage-actions">${button(svg('folder-open',16)+'管理储存位置','data-storage','secondary')}</div></section>`:settingsTab==='general'?`<p class="page-subtitle">${currentId?'当前任务：'+esc(taskNow().name):'以下设置用于新建任务'}</p>${modelAdvanced(configNow())}<div class="developer-entry">${button(svg('notebook-text',16)+'开发者日志','developer-logs','secondary')}</div><footer class="step-footer"><div class="step-actions">${button('保存','save-settings','next')}</div></footer>`:trashContent();
+  const content=settingsTab==='about'?aboutPage():settingsTab==='models'?settingsModels():settingsTab==='storage'?`<section class="group-card"><h2 class="grading-title">储存位置</h2><p class="hint">阅卷记录（包括答题卡图片）、运行日志的储存位置。</p><p class="storage-current-path" title="${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}">${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}</p><div class="storage-actions">${button(svg('folder-open',16)+'管理储存位置','data-storage','secondary')}</div></section>`:settingsTab==='general'?`<p class="page-subtitle">${currentId?'当前任务：'+esc(taskNow().name):'以下设置用于新建任务'}</p>${modelAdvanced(configNow())}<section class="group-card"><h2 class="grading-title">提醒</h2><label class="check-row"><input type="checkbox" id="field-reviewSound" data-action="toggle-review-sound" ${reviewSound?'checked':''}><span>人工复核时播放提示音</span></label><p class="hint">关闭后仍会闪烁扩展图标并弹出系统通知，只是不响铃。</p></section><div class="developer-entry">${button(svg('notebook-text',16)+'开发者日志','developer-logs','secondary')}</div><footer class="step-footer"><div class="step-actions">${button('保存','save-settings','next')}</div></footer>`:trashContent();
   return `<button class="back-link" data-action="leave-settings">${svg('back',16)} 返回</button><section class="question settings-page"><h1>设置</h1><div class="settings-tabs" role="tablist" aria-label="设置分类">${settingsTabs.map(([id,text])=>`<button type="button" role="tab" id="settings-tab-${id}" data-action="settings-tab" data-tab="${id}" ${id==='about'?`aria-label="${websiteInfo.hasUpdate?'关于，有新版本':'关于'}"`:''} aria-selected="${settingsTab===id}" aria-controls="settings-panel" tabindex="${settingsTab===id?'0':'-1'}">${text}${id==='about'?updateDot():''}</button>`).join('')}</div><div id="settings-panel" role="tabpanel" aria-labelledby="settings-tab-${settingsTab}" data-tab="${settingsTab}" tabindex="0" aria-label="${label}">${content}</div></section>`;
 }
 function platformIntro() {
-  return `<div class="platform-intro"><p class="page-subtitle">请确认当前处在阅卷页</p><div class="example-preview"><img class="grading-example" src="images/grading-example.png" alt="模拟阅卷示例：答题图片、分数框和提交按钮"><span aria-hidden="true">示例</span></div><button type="button" class="demo-link" data-action="open-demo">先用模拟阅卷页面尝试 ${svg('arrow',18)}</button></div>`;
+  return `<div class="platform-intro"><p class="page-subtitle">请确认当前处在阅卷页</p><p class="platform-warning">请勿开启自动提交</p><div class="example-preview"><img class="grading-example" src="images/grading-example.png" alt="模拟阅卷示例：答题图片、分数框和提交按钮"><span aria-hidden="true">示例</span></div><button type="button" class="demo-link" data-action="open-demo">先用模拟阅卷页面尝试 ${svg('arrow',18)}</button></div>`;
 }
 function platformTargets(task) {
   const c=configNow(),labels={image:'答题图片',score:'分数框',submit:'提交按钮'},pending=localPick||task?.pendingPick;
-  const page=task?`<div class="bound-page"><h2 class="bound-page-label">当前页面</h2><strong>${esc(task.tabTitle)}</strong><span class="task-page-url" title="${esc(task.url)}">${esc(task.url)}</span></div>`:'';
+  const page=task?`<div class="bound-page"><h2 class="bound-page-label">当前页面</h2><strong>${esc(task.tabTitle)}</strong></div>`:'';
   return page+`<div class="platform-targets" ${task?'':'inert aria-disabled="true"'}>`+['image','score','submit'].map(kind=>{
     const target=kind==='score'?c.scoreTargets[0]:kind==='image'?c.imageTarget:c.submitTarget;
     const active=pending===kind,label=active?(target?'取消选择':'选择中，点击取消'):target?'重新选择':'选择'+labels[kind];
@@ -480,13 +491,22 @@ function platformTargets(task) {
 }
 function confirmationPage() {
   const page = state.currentPage;
-  return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><p class="platform-warning">请勿开启自动提交</p><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
+  return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
 }
 function materialFields(c) {
   return `<div class="fields-row">${field('科目','subject',c.subject,{optional:true,placeholder:'如数学'})}${field('年级','grade',c.grade,{optional:true,placeholder:'如初二'})}</div>${field('题型','questionType',c.questionType,{optional:true,placeholder:'如计算题、阅读简答、作文'})}${field('题目材料','material',c.material,{area:true,showLabel:true,optional:true,placeholder:'填写题干、阅读材料或题目背景。'})}`;
 }
-function scoringFields(c) {
-  return `<details class="advanced grading-section grading-scoring" data-section="scoring" data-detail="scoring"><summary><div><h2 class="grading-title">评分设置</h2><p class="hint">控制同一题请求ai阅卷的次数</p></div></summary><div class="grading-fields advanced-body">`+selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+(Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+`<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label>`+selectField('置信度低于此值转人工复核','reviewBelow',String(Number(c.reviewBelow||0)),[['0','不检查置信度'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']])+`<p class="hint">模型自报置信度低于设定值时，这份答卷不填分，暂停并持续提示，等你核对后再继续。AI 主动要求复核时同样会暂停。</p></div></details>`;
+// First-run defaults for 评分设置; the sheet and the wizard both render these.
+function scoringControls(c) {
+  return selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+
+    (Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+
+    `<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label>`+
+    selectField('置信度低于此值转人工复核','reviewBelow',String(Number(c.reviewBelow||0)),[['0','不检查置信度'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']])+
+    `<p class="hint">模型自报置信度低于设定值时，这份答卷不填分，暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。</p>`;
+}
+// 评分设置 is its own page: it changes how every paper is graded, not which model is used.
+function scoringSheet(c) {
+  return `<section class="group-card"><h2 class="grading-title">评分设置</h2><div class="grading-fields">${scoringControls(c)}</div></section>`;
 }
 function runtimeFields(c) {
   const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
@@ -495,9 +515,13 @@ function runtimeFields(c) {
 function maxScoreField(c) {
   return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></section>`;
 }
+function scoringSummary(c){
+  const rounds=`每题 ${Number(c.rounds||1)} 次`,floor=Number(c.reviewBelow||0);
+  return rounds+(floor>0?` · 置信度低于 ${Math.round(floor*100)}% 复核`:'');
+}
 function quickEditLinks(task,monitor=false) {
-  const c=task.config,items=[...(!monitor?[['1','连接阅卷平台',task.tabTitle,'external-link']]:[]),['4',monitor?'修改AI':'连接AI',c.model?`${PROVIDERS[c.provider]?.name||c.provider} · ${c.model}`:'尚未选择 AI 模型','server'],['3',monitor?'修改评分标准':'评分标准','参考答案、评分标准','clipboard-list']];
-  return `<div class="config-summaries" aria-label="任务配置">${items.map(([section,title,description,icon])=>`<button type="button" class="config-summary" data-action="open-sheet" data-section="${section}" >${svg(icon,20)}<span><strong>${title}</strong><small>${esc(description)}</small>${section==='1'?`<small class="bound-url">${esc(task.url||'')}</small>`:''}</span>${svg('chevron-left',16)}</button>`).join('')}</div>`;
+  const c=task.config,items=[...(!monitor?[['1','连接阅卷平台',task.tabTitle,'external-link']]:[]),['scoring',monitor?'修改评分设置':'评分设置',scoringSummary(c),'settings-2'],['4',monitor?'修改AI':'AI',c.model?`${PROVIDERS[c.provider]?.name||c.provider} · ${c.model}`:'尚未选择 AI 模型','server'],['3',monitor?'修改评分标准':'评分标准','参考答案、评分标准','clipboard-list']];
+  return `<div class="config-summaries" aria-label="任务配置">${items.map(([section,title,description,icon])=>`<button type="button" class="config-summary" data-action="open-sheet" data-section="${section}" >${svg(icon,20)}<span><strong>${title}</strong><small>${esc(description)}</small></span>${svg('chevron-left',16)}</button>`).join('')}</div>`;
 }
 function scoreResult(result) {
   const total = result.scores.reduce((a, b) => a + b, 0);
@@ -513,9 +537,10 @@ function wizardBody(task) {
     `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>${maxScoreField(c)}`+
     `<section class="grading-section"><h3>参考答案</h3><div class="grading-fields">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></section>`+
     `<section class="grading-section"><h3>评分标准</h3><div class="grading-fields">`+field('评分标准', 'rubric', c.rubric, { area:true, attrs:'required', placeholder:rubricExamples.map(example=>example.title+'\n'+example.text).join('\n\n'), placeholderExamples:rubricExamples })+`</div></section></section>`+
-    `<details class="advanced grading-section grading-examples" data-detail="examples"><summary><h2 class="grading-title">评价示例 · 补充要求</h2></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,showLabel:true,optional:true,placeholder:'填写示范作答、对应得分和给分理由。'})+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,showLabel:true,optional:true,placeholder:'如等价表达、单位、步骤分的处理规则。'})+`</div></details>`;
+    `<div class="grading-fields">`+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,showLabel:true,optional:true,placeholder:'答没写不扣分。单位错不扣分。'})+`</div></section></section>`+
+    `<details class="advanced grading-section grading-examples" data-detail="examples"><summary><h2 class="grading-title">评价示例</h2><p class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</p></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,showLabel:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details>`;
   if (step === 4) return modelPage(task,c);
-  if (step === 5) return `${quickEditLinks(task)}${!task.keyTest?'<div class="callout" role="status">请先测试阅卷 AI 连接。</div>':''}${task.status === 'trial' ? `<div class="phase"><i class="spinner"></i>${phaseText(task.phase,task.imageWait)}</div>` : ''}${task.trial ? `<div class="trial-summary"><strong>${Number(task.trial.result.scores.reduce((sum,score) => sum + score,0).toFixed(8))}<small> / ${c.maxScore} 分</small></strong><span>试改得分</span></div>` : ''}`;
+  if (step === 5) return `${quickEditLinks(task)}<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div>${!task.keyTest?'<div class="callout" role="status">请先测试阅卷 AI 连接。</div>':''}${task.status === 'trial' ? `<div class="phase"><i class="spinner"></i>${phaseText(task.phase,task.imageWait)}</div>` : ''}${task.trial ? `<div class="trial-summary"><strong>${Number(task.trial.result.scores.reduce((sum,score) => sum + score,0).toFixed(8))}<small> / ${c.maxScore} 分</small></strong><span>试改得分</span></div>` : ''}`;
   return `${quickEditLinks(task)}${runtimeFields(c)}`;
 }
 function primaryAction(task) {
@@ -541,7 +566,7 @@ function monitorOverview(task) {
   return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading">${taskName(task,'h1')}</div>${reviewCard(task)}${configuring?'':`<p class="task-progress">${taskCountEditor(task)}</p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-page-actions">${pageOpenButton(task)}${button('复制任务','copy-task','task-neutral',`data-id="${task.id}"`)}</div><div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
 }
 function monitorRecords(task) {
-  return `<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div><section class="group-card"><div class="section-row"><h2 class="grading-title">阅卷记录</h2>${button('查看详情 '+svg('external-link',14),'records','text-button')}</div><div class="recent-records">${task.history.slice(-3).reverse().map((r,i)=>`<div class="recent-record"><span><strong>第 ${(task.historyCount??task.history.length)-i} 份</strong><small>${new Date(r.at).toLocaleTimeString()}</small></span><b>${esc(r.result.scores.join(' / '))} 分</b><small>${r.submissionState==='clicked'?'已点击提交':r.submissionState==='blocked'?'未点击提交':'待核对'}</small></div>`).join('')||'<p class="hint">暂无阅卷记录</p>'}</div></section>`;
+  return `<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div><section class="group-card"><div class="section-row"><h2 class="grading-title">阅卷记录</h2>${button('查看详情 '+svg('external-link',14),'records','text-button')}</div><div class="recent-records">${task.history.slice(-3).reverse().map((r,i)=>`<div class="recent-record"><span><strong>第 ${(task.historyCount??task.history.length)-i} 份</strong><small>${new Date(r.at).toLocaleTimeString()}</small></span><b>${esc(r.result.scores.join(' / '))} 分</b><small>${r.submissionState==='clicked'?'已点击提交':r.submissionState==='blocked'?'未点击提交':r.submissionState==='review'?'人工复核，未填分':'待核对'}</small></div>`).join('')||'<p class="hint">暂无阅卷记录</p>'}</div></section>`;
 }
 function monitor(task) {
   if(task.tabClosed||task.error==='绑定的标签页已关闭，请新建任务')return `${taskCard(task)}`;
@@ -550,11 +575,11 @@ function monitor(task) {
 function renderSheet(){
   const dialog=document.querySelector('#config-sheet');
   if(!sheet){if(dialog.open)dialog.close();return;}
-  const names={'3':'评分标准','4':view==='monitor'?'修改AI':'连接AI','1':'连接阅卷平台',runtime:'运行设置'};
+  const names={'3':'评分标准','4':view==='monitor'?'修改AI':'连接AI','1':'连接阅卷平台',runtime:'运行设置',scoring:'评分设置'};
   document.querySelector('#sheet-title').textContent=names[sheet.section];
   document.querySelector('#sheet-page-action').innerHTML=pageOpenButton(taskNow());
   const previous=step;step=Number(sheet.section);
-  document.querySelector('#sheet-body').innerHTML=sheet.section==='runtime'?runtimeFields(configNow()):wizardBody(taskNow());step=previous;
+  document.querySelector('#sheet-body').innerHTML=sheet.section==='runtime'?runtimeFields(configNow()):sheet.section==='scoring'?scoringSheet(configNow()):wizardBody(taskNow());step=previous;
   const confirm=dialog.querySelector('.sheet-footer .button'),needsTest=sheet.section==='4'&&!validConnection(taskNow());
   confirm.dataset.action=needsTest?'test':'sheet-confirm';confirm.textContent=needsTest?'测试连接':'确认';confirm.disabled=!canEditSection(taskNow(),sheet.section);
   if(!dialog.open)dialog.showModal();
@@ -757,6 +782,7 @@ async function refresh(force = false) {
     if(currentId && taskNow())await loadKeys(currentId);
     if(view==='settings'&&!currentId)await loadKeys(null);
     if(view==='settings'&&settingsTab==='storage')storageSettings=await bridge({type:'STORAGE_STATUS'});
+    if(view==='settings'&&settingsTab==='general')try{reviewSound=(await chrome.storage.local.get('reviewSound')).reviewSound!==false;}catch{}
     updateTestDialog();
     if (view === 'wizard' && taskNow()?.status === 'running') view = 'monitor';
     if (force || view==='monitor' || (view==='wizard' && step===5) || !document.activeElement?.matches('input,textarea,select')) render();
@@ -808,7 +834,10 @@ function validateStep(task, index = step) {
     if (c.gradingMode==='ocr' && requiresKey(c.ocrProvider) && !c.hasOcrKey) errors.push(['ocrApiKey','请填写识别模型 API Key']);
     if (!validConnection(task)) errors.push(['test','请先测试连接，成功后继续']);
   }
-  if (index === 5 && !task.trial) errors.push(['trial','请先完成当前配置的试改']);
+  // A task that already graded papers may be edited and resumed without another
+  // trial; the gate only protects the very first run.
+  const started=(task.submitted||0)>0 || (task.history||[]).length>0;
+  if (index === 5 && !task.trial && !started) errors.push(['trial','请先完成当前配置的试改']);
   if(index===6)validateRuntime(c);
   if (errors.length) throw Object.assign(new Error(errors[0][1]),{fieldErrors:errors});
 }
@@ -907,6 +936,13 @@ async function action(name, node) {
   if(name==='developer-logs'){await bridge({type:'OPEN_RECORDS',developer:true});return;}
   if(name==='data-storage'){await bridge({type:'OPEN_STORAGE'});return;}
   if(name==='save-settings'){await saveSettings();return;}
+  if(name==='toggle-review-sound'){
+    reviewSound=node.checked;
+    try{await chrome.storage.local.set({reviewSound});}catch{}
+    // Turning the sound on with a paper already waiting should ring right away.
+    if(reviewSound)void chrome.runtime.sendMessage({type:'RESUME_REVIEW_ALERT'}).catch(()=>{});
+    return;
+  }
   if(name==='leave-settings'){
     if(Object.keys(edits).length)await saveSettings();
     const back=settingsReturn||{view:'list',step:0,currentId:null,scroll:0};settingsReturn=null;
@@ -915,9 +951,8 @@ async function action(name, node) {
   if(name==='open-review-settings'){
     const task=taskNow();
     if(!task)return;
-    if(!canEditSection(task,'4')){toast('请先暂停任务');return;}
-    currentId=task.id;await save();sheet={section:'4'};fieldErrors.clear();render();
-    document.querySelector('#config-sheet [data-detail="scoring"]')?.setAttribute('open','');
+    if(!canEditSection(task,'scoring')){toast('请先暂停任务');return;}
+    currentId=task.id;await save();sheet={section:'scoring'};fieldErrors.clear();render();
     document.querySelector('#config-sheet [data-field="reviewBelow"]')?.focus();
     return;
   }
@@ -973,7 +1008,7 @@ async function action(name, node) {
   if(name==='quick-edit'){
     await save();
     quickEdit={section:node.dataset.section,returnStep:step,scroll:taskScroll()};
-    await changeWizardPage(()=>{step=quickEdit.section==='runtime'?5:Number(quickEdit.section);render();});return;
+    await changeWizardPage(()=>{step=quickEdit.section==='runtime'?5:Number(quickEdit.section)||step;render();});return;
   }
   if(name==='save-return' || name==='return-trial'){
     if(taskNow()?.pendingPick)await bridge({type:'CANCEL_PICK',id});
@@ -1120,7 +1155,13 @@ async function action(name, node) {
     document.querySelector('#test-dialog').showModal();
     try{await bridge({type:'TEST_KEY',id});await refresh(true);}catch(error){setTestDialogState('failure');document.querySelector('#test-dialog-feed').append(Object.assign(document.createElement('p'),{className:'chat-error',textContent:error.message}));}return;
   }
-  if(name==='trial'){await save();await bridge({type:'TRIAL',id});await refresh(true);return;}
+  if(name==='trial'){
+    try{await save();await bridge({type:'TRIAL',id});await refresh(true);return;}
+    catch(error){
+      if(/连接测试/.test(error.message)){await openAiForRepair(error.message);return;}
+      throw error;
+    }
+  }
   if (name === 'start') {
     const task=await save();
     for (const index of [1,4,3,5]) {
@@ -1480,6 +1521,14 @@ document.addEventListener('visibilitychange',silenceReview);
 const paint=render;
 render=()=>{paint();silenceReview();};
 await refresh(true);
+// A notification or a badged icon says which paper to open; use it once.
+try{
+  const {pendingReviewTask}=await chrome.storage.local.get('pendingReviewTask');
+  if(pendingReviewTask && state.tasks.some(t=>t.id===pendingReviewTask)){
+    await chrome.storage.local.remove('pendingReviewTask');
+    currentId=pendingReviewTask;step=savedWizardStep(taskNow());view='monitor';render();
+  }
+}catch{}
 silenceReview();
 await maybeShowFirstRunTour();
 void initWebsiteInfo();

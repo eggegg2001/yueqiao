@@ -15,29 +15,29 @@
     return context;
   }
 
-  // One burst is three short tones, the same shape as before.
+  // A soft two-note "叮—叮" instead of the old urgent triple beep: the alarm is
+  // long, so it has to stay pleasant after the tenth repetition.
   function burst(ctx, at) {
-    for (let i = 0; i < 3; i++) {
-      const tone = ctx.createOscillator(), gain = ctx.createGain(), start = at + i * .3;
+    [0, .34].forEach((offset, index) => {
+      const tone = ctx.createOscillator(), gain = ctx.createGain(), start = at + offset;
       tone.type = 'sine';
-      tone.frequency.value = 1100;
+      tone.frequency.value = index ? 1318 : 1046;
       gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(.2, start + .008);
-      gain.gain.setValueAtTime(.2, start + .13);
-      gain.gain.linearRampToValueAtTime(0, start + .16);
+      gain.gain.linearRampToValueAtTime(.16, start + .012);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + .42);
       tone.connect(gain);
       gain.connect(ctx.destination);
       tone.start(start);
-      tone.stop(start + .17);
-    }
+      tone.stop(start + .45);
+    });
   }
 
   async function ring(id, ctx) {
     const started = Date.now();
     while (session?.id === id && !session.stopped && Date.now() - started < MAX_MS) {
       burst(ctx, ctx.currentTime + .03);
-      // 900ms of tones, then a 1.1s pause so the alarm reads as urgent, not shrill.
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      // Two soft notes, then a quiet gap so it reads as a reminder, not a siren.
+      await new Promise(resolve => setTimeout(resolve, 2400));
     }
   }
 
