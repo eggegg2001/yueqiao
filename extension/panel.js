@@ -469,7 +469,7 @@ function platformTargets(task) {
 }
 function confirmationPage() {
   const page = state.currentPage;
-  return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
+  return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><p class="platform-warning">请勿开启自动提交</p><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
 }
 function materialFields(c) {
   return `<div class="fields-row">${field('科目','subject',c.subject,{optional:true,placeholder:'如数学'})}${field('年级','grade',c.grade,{optional:true,placeholder:'如初二'})}</div>${field('题型','questionType',c.questionType,{optional:true,placeholder:'如计算题、阅读简答、作文'})}${field('题目材料','material',c.material,{area:true,showLabel:true,optional:true,placeholder:'填写题干、阅读材料或题目背景。'})}`;
