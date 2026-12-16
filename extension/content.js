@@ -388,6 +388,57 @@
     return { src:address, dataUrl, documentToken, bytes: blob.size, mime: blob.type };
   }
 
+  // A new answer card is normal; another question is not. Return the text of the
+  // question region around the selected controls so the worker can compare it:
+  // image bytes and per-paper details must never be used to judge the question.
+  const silentText=new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','PRE','CODE','TEXTAREA','SVG']);
+  function parentOf(node){
+    if(node.parentElement)return node.parentElement;
+    const root=node.getRootNode?.();
+    return root instanceof ShadowRoot?root.host:null;
+  }
+  function questionRegion(target){
+    const node=resolve(target);
+    let deepest=node;
+    for(let item=parentOf(node);item;item=parentOf(item)){
+      deepest=item;
+      if(item.querySelector?.('h1,h2,h3,h4,h5,h6,[role=heading]'))return item;
+      if(item===document.body||item===document.documentElement)break;
+    }
+    return deepest;
+  }
+  function regionText(root){
+    let text='',visited=0;
+    const visit=node=>{
+      for(const child of node.childNodes||[]){
+        if(visited>600)return;
+        if(child.nodeType===3){text+=child.nodeValue;visited++;continue;}
+        if(child.nodeType!==1)continue;
+        visited++;
+        if(silentText.has(child.localName.toUpperCase()))continue;
+        if(typeof child.getClientRects==='function'&&!child.getClientRects().length)continue;
+        if(child.shadowRoot)visit(child.shadowRoot);
+        visit(child);
+      }
+    };
+    visit(root);
+    return text.replace(/[\s​﻿]+/g,' ').trim().slice(0,1500);
+  }
+  // Headings carry the question itself. Comparing them separately keeps the
+  // fixed chrome around a score box (labels, buttons) from masking a switch.
+  function regionHeading(root){
+    const parts=[];
+    for(const node of root.querySelectorAll?.('h1,h2,h3,h4,h5,h6,[role=heading]')||[]){
+      if(typeof node.getClientRects==='function'&&!node.getClientRects().length)continue;
+      parts.push(node.textContent.replace(/\s+/g,' ').trim());
+    }
+    return parts.filter(Boolean).join(' | ').slice(0,600);
+  }
+  function questionInfo(target){
+    const region=questionRegion(target);
+    return {text:regionText(region),heading:regionHeading(region),path:location.pathname,url:location.href.slice(0,300),documentToken};
+  }
+
   function ensureInput(node, target) {
     if (!visible(node) || node.disabled || node.readOnly || node.getAttribute('aria-disabled') === 'true') throw new Error('分数框不可用，请检查页面状态');
     if (target.inputType !== (node.getAttribute('type') || '')) throw new Error('分数框类型已变化');
@@ -407,7 +458,7 @@
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!chrome.runtime?.id || sender.id !== chrome.runtime.id) return;
-    if (!['PING','START_PICK','STOP_PICK','SET_MARKS','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','FILL_SCORE','CHECK_SCORE','CLICK_SUBMIT'].includes(message.type)) return;
+    if (!['PING','START_PICK','STOP_PICK','SET_MARKS','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','FILL_SCORE','CHECK_SCORE','CLICK_SUBMIT','QUESTION_INFO'].includes(message.type)) return;
     let clickAttempted=false;
     const traceSteps=[],report=(message,details={},status='success')=>traceSteps.push({at:Date.now(),message,details,status});
     const run = async () => {
@@ -420,6 +471,7 @@
         case 'SET_MARKS': setMarks(message.targets || []); return true;
         case 'IMAGE_INFO': return imageInfo(message.target,false,message.recover);
         case 'IMAGE_STATE': return imageInfo(message.target,true,true);
+        case 'QUESTION_INFO': return questionInfo(message.target);
         case 'READ_IMAGE': return readImage(message.target,message.hashOnly);
         case 'CHECK_DOM': {
           const node = resolve(message.target);

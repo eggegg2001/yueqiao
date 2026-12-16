@@ -137,7 +137,7 @@ select { text-overflow: ellipsis; }
 /* Manual review: a paused paper is not a plain failure, so show the number the
    model did return and where the condition that stopped it is set. */
 .review-card { display: grid; gap: 8px; }
-.review-card .review-title { font-size: 13px; font-weight: 600; }
+.review-card .review-title { font-size: 14px; font-weight: 600; }
 .review-numbers { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; font-weight: 600; }
 .review-split, .review-label, .review-reason, .review-action { margin: 0; }
 .review-label { font-size: 12px; color: var(--muted); }
@@ -663,6 +663,41 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .task-action-menu .button.danger { background:var(--danger); color:var(--on-accent); }
 .task-action-menu .button.danger:hover:not(:disabled) { background:var(--danger-hover); }
 .task-action-menu .button.danger .ui-icon { filter:var(--on-accent-icon); }
+
+/* 0.15.122: the four grading blocks share one hierarchy inside the answer card. */
+.key-information .grading-examples { margin-block-start:22px; background:transparent; }
+.grading-examples-text { display:grid; gap:2px; min-inline-size:0; }
+.grading-examples-text > h3 { margin:0; font-size:16px; font-weight:600; line-height:1.5; }
+.grading-examples-text > .hint { margin:0; font-size:12px; font-weight:400; color:var(--muted); }
+.key-information .grading-examples > summary { padding:0; background:transparent; border-radius:0; }
+.key-information .grading-examples > .advanced-body { padding:12px 0 0; }
+.key-information .grading-examples .grading-fields { margin-block-start:0; }
+@media(hover:hover) and (pointer:fine) { .key-information .grading-examples > summary:hover { background:transparent; } }
+
+/* 评分设置 groups: one topic per page in the questionnaire, one block in the sheet. */
+.scoring-group + .scoring-group { margin-block-start:24px; }
+.scoring-group > h3 { margin:0 0 2px; font-size:16px; font-weight:600; line-height:1.5; }
+.scoring-group .grading-fields { margin-block-start:12px; }
+.scoring-group .hint { margin-block-start:14px; }
+
+/* Reference answer under the task name: always visible, collapses when long. */
+.reference-card { margin-block:14px 0; padding:12px 14px; border:.5px solid var(--line); border-radius:12px; background:var(--paper); }
+.advanced.reference-card { padding:0; }
+.reference-title { margin:0; color:var(--muted); font-size:12px; font-weight:600; }
+.reference-preview { margin-block-start:6px; overflow:hidden; color:var(--ink); font-size:14px; line-height:1.7; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+.reference-empty { margin-block-start:6px; color:var(--muted); font-size:12px; }
+.advanced.reference-card > summary { padding:12px 14px; border-radius:12px; background:transparent; }
+.advanced.reference-card[open] > summary { border-radius:12px 12px 0 0; }
+.advanced.reference-card > .advanced-body { padding:0 14px 12px; }
+.advanced.reference-card[open] .reference-preview { display:none; }
+.reference-body { max-block-size:320px; overflow:auto; font-size:14px; line-height:1.7; }
+@media(hover:hover) and (pointer:fine) { .advanced.reference-card > summary:hover { background:var(--surface); } }
+
+/* Task name and its page button share one line on the monitoring page. */
+.monitor-heading .task-name-row { align-items:center; gap:10px; }
+.monitor-heading .task-name-row h1 { flex:1; min-inline-size:0; margin:0; font-size:20px; line-height:1.3; overflow-wrap:anywhere; }
+.monitor-heading .task-name-row > .page-open { flex:none; margin-inline-start:auto; }
+.task-controls .task-menu-trigger { gap:6px; }
 
 /* First-run hint: the spotlight keeps the 新建任务 button undimmed and clickable
    while everything else fades, so the hint never blocks the action it points at. */

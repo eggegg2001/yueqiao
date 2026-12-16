@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -90,8 +90,11 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
     if(studentText!==null && result.student_answer!==studentText) throw new Error('评分模型改写了 OCR 原文，已停止，请核对识别内容');
     return result;
   };
-  const results = [];
-  for (let round = 1; round <= Number(config.rounds); round++) {
+  // Round numbers keep increasing across retries so the panel and the tool log
+  // show "第 N 轮" for every extra request, exactly like an extra configured round.
+  let round=0;
+  const scoreOnce=async()=>{
+    round++;
     const response=await exchange(round,buildPrompt(config,round,studentText),{stage:'grading',config,image:scoringImage});
     let result={...checkTranscript(parseResult(response.text,config)),usage:response.usage};
     if(config.reflectionEnabled) {
@@ -100,16 +103,56 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
       if(!final.issues_with_previous_ai?.trim()) throw new Error('复评回复缺少有效的核对结论');
       result={...final,usage:reviewed.usage,initial:result};
     }
-    results.push(result);
-  }
+    return result;
+  };
+  const withText=result=>studentText!==null?{...result,ocrText:studentText}:result;
+  const results = [];
+  for (let index = 0; index < Number(config.rounds); index++) results.push(await scoreOnce());
   const final={...aggregateResults(results,config),...(studentText!==null?{ocrText:studentText}:{})};
-  // A teacher-set confidence floor pauses the paper before anything is filled.
-  const threshold=Number(config.reviewBelow||0);
-  if(threshold>0 && final.confidence<threshold) throw new ManualReviewError(
-    `模型自报置信度 ${Math.round(final.confidence*100)}%，低于你设定的 ${Math.round(threshold*100)}%，未填分。`,
-    {reason:`模型自报置信度 ${Math.round(final.confidence*100)}%，低于你设定的 ${Math.round(threshold*100)}%，未填分。`,scores:final.scores,confidence:final.confidence,student_answer:final.student_answer||'',feedback:final.feedback||'',threshold}
-  );
-  return final;
+  // Only the teacher's own confidence floor is filtered by reviewPolicy. A model
+  // that answered needs_review already stopped inside parseResult and always
+  // reaches a teacher, whatever the policy says.
+  const floor=Number(config.reviewBelow||0);
+  if(!(floor>0) || !(final.confidence<floor)) return final;
+  const percent=value=>`${Math.round(Number(value)*100)}%`;
+  const lowDetail=(value,reason)=>({reason,scores:value.scores,confidence:value.confidence,student_answer:value.student_answer||'',feedback:value.feedback||'',threshold:floor});
+  const lowReason=value=>`模型自报置信度 ${percent(value.confidence)}，低于你设定的 ${percent(floor)}，未填分。`;
+  const policy=config.reviewPolicy||'review';
+  if(policy==='trust') return final;
+  if(policy!=='retry') throw new ManualReviewError(lowReason(final),lowDetail(final,lowReason(final)));
+  // 'retry': ask the model again without throwing away the earlier answers.
+  const attempts=retryAttempts(config),retries=[];
+  for(let index=0;index<attempts;index++){
+    signal.throwIfAborted();
+    retries.push(await scoreOnce());
+  }
+  if(attempts===1){
+    const again=retries[0];
+    if(again.confidence>=floor) return withText(again);
+    const fallback=config.retryFallback||'review';
+    if(fallback==='trust') return withText(again);
+    if(fallback==='zero') return withText({...again,scores:(config.scoreTargets||[]).map(()=>0),
+      feedback:`置信度持续偏低，按你的设置第二次尝试后直接判 0 分。\n\n${again.feedback}`,fallback:'zero'});
+    const reason=`模型自报置信度 ${percent(again.confidence)}，低于你设定的 ${percent(floor)}，按你的设置再试一次后仍然偏低，未填分。`;
+    throw new ManualReviewError(reason,lowDetail(again,reason));
+  }
+  const combined=[final,...retries];
+  const answer=combined[0].student_answer;
+  // Silently picking one reading would fill a score for an answer nobody wrote.
+  if(combined.some(result=>result.student_answer!==answer)) throw new Error('多轮识别的学生作答不一致，已停止，请人工核对');
+  const aggregation=config.retryAggregation||'average';
+  if(aggregation==='review'){
+    const totals=combined.map(result=>result.scores.reduce((sum,value)=>sum+value,0));
+    const highest=Math.max(...totals),lowest=Math.min(...totals),span=Number(config.maxScore||0)*.5;
+    if(highest-lowest>span+1e-8){
+      const round2=value=>Number(Number(value).toFixed(2));
+      const reason=`多轮评分分差过大：最高 ${round2(highest)} 分、最低 ${round2(lowest)} 分，超过满分的 50%（${round2(span)} 分），未填分。`;
+      throw new ManualReviewError(reason,{reason,scores:combined.at(-1).scores,confidence:final.confidence,student_answer:answer,
+        feedback:combined.map(item=>item.feedback).join('\n\n'),threshold:floor,attempts:combined.length});
+    }
+  }
+  // Reuse the configured aggregation so retry averaging and rounds can never drift apart.
+  return withText(aggregateResults(combined,{...config,aggregation:aggregation==='mode'?'mode':'average'}));
 }
 
 export async function listModels(config,signal=new AbortController().signal) {
@@ -136,4 +179,31 @@ export async function listModels(config,signal=new AbortController().signal) {
     return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.slice(0,2000)))].slice(0,500);
   }
   throw firstError || new Error('无法读取模型列表，请检查访问地址');
+}
+
+// A connection test is the one place where retrying costs nothing: nothing has
+// been filled or submitted, and a just-started backend, a cold proxy or a
+// half-loaded tunnel routinely fails the first request. Every failure is retried,
+// including 401/402/404 (a service that is still booting answers those too), and
+// only the last attempt's error is reported.
+export const CONNECTION_ATTEMPTS=5;
+// One attempt gets a generous timeout, wider than a grading request's reminder.
+export const CONNECTION_TIMEOUT=60;
+
+export async function connectWithRetry({config,options={},signal,wait,onAttempt=async()=>{},request:attempt=null}){
+  const send=attempt||request;
+  let lastError;
+  for(let attemptCount=1;attemptCount<=CONNECTION_ATTEMPTS;attemptCount++){
+    signal.throwIfAborted();
+    // Back off before retrying: 1s, 2s, 4s, 8s. Abort wins immediately.
+    if(attemptCount>1)await wait(1000*2**(attemptCount-2),signal);
+    signal.throwIfAborted();
+    await onAttempt(attemptCount,CONNECTION_ATTEMPTS,lastError);
+    try{return await send({...config,requestTimeout:CONNECTION_TIMEOUT},null,'hi',signal,options);}
+    catch(error){
+      if(signal.aborted)throw signal.reason;
+      lastError=error;
+    }
+  }
+  throw lastError;
 }

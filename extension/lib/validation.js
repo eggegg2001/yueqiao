@@ -1,7 +1,10 @@
 import {apiUrl,digest,DEFAULT_CONFIG} from './core.js';
 import {resolveModelConfig,ocrConfig} from './models.js';
 
-const liveFields=new Set(['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','maxScore','cardDelay','nextTimeout']);
+// Fields that only change how the next paper is treated can be saved mid-run.
+// Review settings belong here: they are read per paper and never re-run a paper
+// that is already being graded.
+const liveFields=new Set(['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','maxScore','cardDelay','nextTimeout','reviewBelow','reviewPolicy','retryTimes','retryFallback','retryAggregation']);
 export const isLiveConfigUpdate=input=>Object.keys(input).every(key=>liveFields.has(key));
 
 const stable=value=>JSON.stringify(value,(_,v)=>v && !Array.isArray(v) && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);

@@ -1,10 +1,10 @@
-import { DEFAULT_CONFIG, validateConfig, validateModelSettings, digest, redact, jsonObjects, apiUrl } from './lib/core.js';
-import { grade, request, listModels } from './lib/ai.js';
+import { DEFAULT_CONFIG, validateConfig, validateModelSettings, validateScoringSettings, textSimilarity, digest, redact, jsonObjects, apiUrl } from './lib/core.js';
+import { grade, request, listModels, connectWithRetry } from './lib/ai.js';
 import { ocrConfig, resolveModelConfig, requiresKey } from './lib/models.js';
 import {makeModelProfile,publicModelProfile,modelProfilePatch,modelProfileChange,invalidateModelTests,sameModelConnection} from './lib/model-profiles.js';
 import {sourceSummary,consoleValue,targetDetails,previewTrace} from './lib/console.js';
 import {connectionSignature,trialSignature,updateValidation,isLiveConfigUpdate} from './lib/validation.js';
-import {createLimiter,pageCommand} from './lib/async.js';
+import { createLimiter,pageCommand } from './lib/async.js';
 import {waitForStableImage,retryPageRead} from './lib/image-wait.js';
 import {appendTraces,readTraces,appendDeveloper,readDeveloper,archiveTask,archivedTask,archivedTasks,purgeArchivedTask,savePaper,savePaperTurn,patchPaperTurn,readPaper,savePaperResult,migrateStoredData,saveRecord,readRecord,hasRecordHash,queryStored,readLog,importTaskHistory,readTraceTail,countGradingTraces,recoverTaskHistory} from './lib/trace-store.js';
 import {locationStatus,setActiveLocation} from './lib/data-location.js';
@@ -119,10 +119,24 @@ async function currentPage() {
   if (!tab) throw new Error('请先切换到阅卷页面');
   return tab;
 }
+// Activating a task's tab must not bounce back to the panel as if the user had
+// switched tabs themselves, otherwise a focus request can echo forever.
+let lastAutoActivation=null;
 async function focusTaskPage(task) {
   const tab = await tabFor(task);
+  lastAutoActivation={tabId:tab.id,at:Date.now()};
   await chrome.tabs.update(tab.id, { active: true });
   await chrome.windows.update(tab.windowId, { focused: true });
+}
+async function notifyTaskTab(tabId){
+  try{
+    if(lastAutoActivation?.tabId===tabId&&Date.now()-lastAutoActivation.at<2000)return;
+    await ready;
+    const task=(await listTaskSummaries()).filter(item=>item.tabId===tabId).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+    if(!task)return;
+    // Nobody may be listening; a closed panel is not an error.
+    await chrome.runtime.sendMessage({type:'TASK_TAB_ACTIVATED',id:task.id});
+  }catch{}
 }
 const clone = value => structuredClone(value);
 function scrubSecrets(value,config) {
@@ -157,7 +171,7 @@ async function replaceModelProfile(old,replacement,profiles,currentId) {
   };
   return commit(0);
 }
-const settingFields=['gradingMode','requestTimeout','ocrProvider','ocrBaseUrl','ocrModel','ocrApiKey','ocrKeyVersion','ocrModelScope'];
+const settingFields=['gradingMode','requestTimeout','cardDelay','nextTimeout','rounds','reflectionEnabled','aggregation','reviewBelow','reviewPolicy','retryTimes','retryFallback','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','ocrApiKey','ocrKeyVersion','ocrModelScope'];
 async function defaultSettings(){return {...clone(DEFAULT_CONFIG),...(await chrome.storage.local.get('advancedSettings')).advancedSettings};}
 function publicSettings(config){const clean=Object.fromEntries(settingFields.filter(k=>!['ocrApiKey','ocrKeyVersion'].includes(k)).map(k=>[k,config[k]]));clean.hasOcrKey=Boolean(config.ocrApiKey);return clean;}
 async function rememberModelConnections(config) {
@@ -280,7 +294,7 @@ async function saveReviewRecord(task,image,mode,detail){
     reviewRecordId:record.id,reviewRecordIndex:index,reviewImageHash:image.hash});
 }
 function publicTask(task) {
-  const {conversation,consoleEvents,consoleImage,logs,latest,...snapshot}=task;
+  const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,...snapshot}=task;
   const clean=clone(snapshot);clean.history=(clean.history||[]).slice(-3).map(record=>({...record,...(record.result?{result:{scores:record.result.scores||[]}}:{})}));clean.config.hasKey=Boolean(clean.config.apiKey);clean.config.hasOcrKey=Boolean(clean.config.ocrApiKey);
   for(const key of ['apiKey','keyVersion','ocrApiKey','ocrKeyVersion'])delete clean.config[key];
   return clean;
@@ -322,7 +336,7 @@ const ready = (async () => {
     if(Object.hasOwn(task.config,'limit')){const config={...task.config};delete config.limit;task=await patch(task.id,{config});}
     const oldTimeout=task.config.nextTimeout;
     if(task.config.cardDelay===''||!oldTimeout||(migrateImageTimeout&&Number(oldTimeout)===120)){
-      task=await patch(task.id,{config:{...task.config,cardDelay:task.config.cardDelay||2,nextTimeout:!oldTimeout||Number(oldTimeout)===120?DEFAULT_CONFIG.nextTimeout:oldTimeout}});
+      task=await patch(task.id,{config:{...task.config,cardDelay:task.config.cardDelay===''?DEFAULT_CONFIG.cardDelay:task.config.cardDelay,nextTimeout:!oldTimeout||Number(oldTimeout)===120?DEFAULT_CONFIG.nextTimeout:oldTimeout}});
     }
     if(task.aiVersion!==1) task=await patch(task.id,{aiVersion:1,config:{...clone(DEFAULT_CONFIG),...task.config},keyTest:null,trial:null});
     if (task.config.scoreTargets?.length > 1) {
@@ -575,6 +589,20 @@ function wait(ms, signal) {
   });
 }
 
+// Connection tests retry here; the policy itself lives in lib/connection-test.js
+// so it can be tested without a browser.
+async function testAttempts(task,config,signal,options,role){
+  let attempts=0;
+  const response=await connectWithRetry({config,options,signal,request,wait,
+    onAttempt:async(attempt,total,lastError)=>{
+      attempts=attempt;
+      await patch(task.id,{keyTestAttempt:{attempt,total,role}},{runtime:false});
+      if(attempt>1)await trace(task.id,'task',`第 ${attempt} 次尝试连接${role}`,{尝试:attempt,总次数:total,上次失败:redact(scrubSecrets(lastError?.message||'',task.config))},'warn');
+    }
+  });
+  return {response,attempts};
+}
+
 async function launch(task, mode) {
   checkConflict(task);
   const controller = new AbortController(); runners.set(task.id, controller);
@@ -598,15 +626,19 @@ async function launch(task, mode) {
     }
     if (mode === 'test') {
       const testOptions={system:'这是连接测试。只回复“你好”两个字，不要解释，不要附加分析、标签或其他内容。',maxTokens:64,connectionTest:true};
-      const response = await request(task.config, null, 'hi', controller.signal,testOptions);
-      const replies=[{role:'评分模型',model:task.config.model,text:scrubSecrets(response.text,task.config)}];
-      if(task.config.gradingMode==='ocr'){const ocr=await request(ocrConfig(task.config),null,'hi',controller.signal,testOptions);replies.push({role:'识别模型',model:task.config.ocrModel,text:scrubSecrets(ocr.text,task.config)});}
+      const replies=[];
+      const scoring=await testAttempts(task,task.config,controller.signal,testOptions,'评分模型');
+      replies.push({role:'评分模型',model:task.config.model,text:scrubSecrets(scoring.response.text,task.config)});
+      if(task.config.gradingMode==='ocr'){
+        const ocr=await testAttempts(task,ocrConfig(task.config),controller.signal,testOptions,'识别模型');
+        replies.push({role:'识别模型',model:task.config.ocrModel,text:scrubSecrets(ocr.response.text,task.config)});
+      }
       controller.signal.throwIfAborted();
       const profileRefs=await rememberModelConnections(task.config);
       await lock(task.id,async()=>{const fresh=await getTask(task.id);fresh.config={...fresh.config,...profileRefs};await writeTask(fresh);});
       await log(task.id, '模型连接测试成功');
       controller.signal.throwIfAborted();
-      await patch(task.id, { status: 'draft', phase: '', keyTest: { signature: await connectionSignature(task.config), at: Date.now(), message: scrubSecrets(response.text,task.config), replies }, error: '' });
+      await patch(task.id, { status: 'draft', phase: '', keyTestAttempt: null, keyTest: { signature: await connectionSignature(task.config), at: Date.now(), attempts: scoring.attempts, message: scrubSecrets(scoring.response.text,task.config), replies }, error: '' });
     } else if (mode === 'trial') {
       await validateTask(task,controller.signal,{runtime:false});
       await patch(task.id,{phase:'queued'});
@@ -626,7 +658,7 @@ async function launch(task, mode) {
     if (!controller.signal.aborted) {
       const errorText=redact(scrubSecrets(error.message,task.config));
       await trace(task.id,'task','操作已停止',{原因:errorText,错误类型:error.name,堆栈:error.stack},'error');
-      await patch(task.id, { status: mode === 'run' ? 'paused' : 'draft', phase: 'error', error: errorText, review: error.code === 'MANUAL_REVIEW_REQUIRED' ? {...error.review, at: Date.now()} : null });
+      await patch(task.id, { status: mode === 'run' ? 'paused' : 'draft', phase: 'error', error: errorText, review: error.code === 'MANUAL_REVIEW_REQUIRED' ? {...error.review, at: Date.now()} : null, ...(mode==='test'?{keyTestAttempt:null}:{}) });
       await log(task.id, `已停止：${errorText}`);
       await finishConversation(task.id, `已停止：${errorText}`);
       if(error.code==='MANUAL_REVIEW_REQUIRED'){
@@ -683,6 +715,37 @@ function verifyPaperImage(task,signal,label){
   return withPageReadRecovery(task,signal,label,(bounded,attempt)=>readImage(task,bounded,attempt?'':label,{retainData:false}));
 }
 
+// A run outlives the question it was started on: platforms normally swap the
+// answer card in place, but a teacher can also move to another question. The
+// bound page's own text decides, so a new card is never read as a new question:
+// only a substantially different question region stops the run.
+const SAME_QUESTION=.5;
+// Text shorter than this cannot be judged; comparing it would only add noise.
+const comparable=(before,now,min)=>String(before??'').trim().length>=min&&String(now??'').trim().length>=min;
+async function assertSameQuestion(task,signal){
+  const targets=[...(task.config.scoreTargets||[]),task.config.imageTarget].filter(Boolean);
+  let current=null,lastError=null;
+  for(const target of targets){
+    try{current=await dom(task,target,'QUESTION_INFO',{},signal);break;}
+    catch(error){if(signal.aborted)throw signal.reason;lastError=error;}
+  }
+  if(!current){await trace(task.id,'task','无法读取题目区域，本次填分照常进行',{原因:lastError?.message||'未知'},'warn');return;}
+  signal.throwIfAborted();
+  const changed=()=>Object.assign(new Error('检测到阅卷页面已切到另一道题，已暂停。请回到原来的题目再继续。'),{code:'QUESTION_CHANGED'});
+  const watched=task.questionWatch;
+  const remember=()=>patch(task.id,{questionWatch:{text:current.text,heading:current.heading,path:current.path,at:Date.now()}},{runtime:false});
+  if(!watched?.text)return remember();
+  // A different page path is a different question; query-string churn alone is not.
+  if(current.path&&watched.path&&current.path!==watched.path)throw changed();
+  // Two independent signals: the question's own headings, and the region's text.
+  // Either one collapsing means the page moved on; a new answer card moves neither.
+  if(comparable(watched.heading,current.heading,4)&&textSimilarity(watched.heading,current.heading)<SAME_QUESTION)throw changed();
+  if(comparable(watched.text,current.text,12)&&textSimilarity(watched.text,current.text)<SAME_QUESTION)throw changed();
+  // Rolling baseline: per-paper details such as a student number, a counter or a
+  // status line must never accumulate into a false switch.
+  if(current.text!==watched.text||current.heading!==watched.heading||current.path!==watched.path)await remember();
+}
+
 async function submitGraded(task,image,result,signal,mode){
     // Use one configuration for grading and submitting this paper, even if the
     // teacher saves new criteria while the model is answering.
@@ -693,6 +756,8 @@ async function submitGraded(task,image,result,signal,mode){
     await trace(task.id,'score','AI 分数格式、范围校验通过',{分数:result.scores,满分:task.config.maxScore},'success');
     const current = await verifyPaperImage(task,signal,'填分前核对原图');
     if (current.hash !== image.hash || current.documentToken !== image.documentToken) throw new Error('AI 评分期间答题图片或页面已变化，未执行填分提交');
+    // Filling another question's score box is worse than pausing: check first.
+    await assertSameQuestion(task,signal);
     await patch(task.id, { phase: 'filling', latest: result });
     await finishConversation(task.id, '评分校验通过，正在填分并核对。');
     const scoreProofs=[];
@@ -794,8 +859,10 @@ function cleanConfig(input, existing) {
   delete config.rounding;
   delete config.limit;
   if('paperCount' in input)config.paperCount=String(input.paperCount??'').trim().slice(0,40);
-  for (const key of ['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','provider','baseUrl','model','gradingMode','aggregation','ocrProvider','ocrBaseUrl','ocrModel','modelScope','ocrModelScope','modelProfileId','ocrModelProfileId']) if (key in input) config[key] = String(input[key]).slice(0, ['rubric','material','reference','examples','otherRequirements'].includes(key) ? 50000 : 2000);
+  for (const key of ['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','provider','baseUrl','model','gradingMode','aggregation','reviewPolicy','retryFallback','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','modelScope','ocrModelScope','modelProfileId','ocrModelProfileId']) if (key in input) config[key] = String(input[key]).slice(0, ['rubric','material','reference','examples','otherRequirements'].includes(key) ? 50000 : 2000);
   for (const key of ['maxScore', 'rounds', 'requestTimeout', 'cardDelay', 'nextTimeout']) if (key in input) config[key] = ['maxScore','cardDelay','nextTimeout'].includes(key) && String(input[key] ?? '').trim()==='' ? '' : Number(input[key]);
+  // A hand-edited or outdated value must not strand a run: clamp instead of storing it.
+  if('retryTimes' in input){const times=Math.round(Number(input.retryTimes));config.retryTimes=Number.isFinite(times)?Math.min(5,Math.max(1,times)):1;}
   if (typeof input.apiKey === 'string' && input.apiKey.trim() && input.apiKey.trim() !== config.apiKey) { config.apiKey = input.apiKey.trim().slice(0, 4000); config.keyVersion = crypto.randomUUID(); }
   if (input.clearKey) { config.apiKey = ''; config.keyVersion = crypto.randomUUID(); }
   if (typeof input.ocrApiKey==='string' && input.ocrApiKey.trim() && input.ocrApiKey.trim()!==config.ocrApiKey) {config.ocrApiKey=input.ocrApiKey.trim().slice(0,4000);config.ocrKeyVersion=crypto.randomUUID();}
@@ -922,7 +989,7 @@ async function handle(message, sender) {
       if (message.kind === 'image') config.imageTarget = target;
       else if (message.kind === 'submit') config.submitTarget = target;
       else config.scoreTargets = [target];
-      fresh.config = config; fresh.trial = null; fresh.pendingPick = null; fresh.error = ''; fresh.updatedAt = Date.now();
+      fresh.config = config; fresh.trial = null; fresh.pendingPick = null; fresh.error = ''; fresh.questionWatch = null; fresh.updatedAt = Date.now();
       await writeTask(fresh);
     });
     await syncMarks(await getTask(task.id));
@@ -948,7 +1015,7 @@ async function handle(message, sender) {
         await clearMarks(task);
         const config = clone(task.config); config.imageTarget = null; config.scoreTargets = []; config.submitTarget = null;
         await patch(task.id, { tabId: tab.id, origin: new URL(demoUrl()).origin, url: demoUrl(), tabTitle: '模拟阅卷平台 · 数学第 37 题',
-          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '' });
+          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '', questionWatch: null });
       }
       return { tabId: tab.id };
     }
@@ -997,7 +1064,7 @@ async function handle(message, sender) {
       await clearMarks(task);
       const config = clone(task.config);config.imageTarget=null;config.scoreTargets=[];config.submitTarget=null;
       return publicTask(await patch(task.id,{tabId:tab.id,url,origin:new URL(url).origin,tabTitle:tab.title || '阅卷模拟测试',config,
-        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:''}));
+        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:'',questionWatch:null}));
     }
     case 'SAVE': return publicTask(await lock('task-names',()=>lock(message.id, async () => {
       const task = await getTask(message.id);
@@ -1012,7 +1079,8 @@ async function handle(message, sender) {
         task.restartPlan={...task.restartPlan,count:String(message.restartCount??'').slice(0,40)};
       }
       if (typeof message.name === 'string'&&message.name.trim()){task.name=validateTaskName(message.name,await allTasks(),task.id);task.nameCustom=true;}
-      if (Number.isInteger(message.wizardStep)) task.wizardStep = Math.max(0, Math.min(6, message.wizardStep));
+      // 7–10 are the one-topic-per-page scoring questionnaire between 试改 and 正式阅卷.
+      if (Number.isInteger(message.wizardStep)) task.wizardStep = Math.max(0, Math.min(10, message.wizardStep));
       task.updatedAt = Date.now(); await writeTask(task); return task;
     })));
     case 'RENAME_TASK': return publicTask(await lock('task-names',()=>lock(message.id,async()=>{const task=await getTask(message.id);task.name=validateTaskName(message.name,await allTasks(),task.id);task.nameCustom=true;task.updatedAt=Date.now();await writeTask(task);return task;})));
@@ -1114,6 +1182,7 @@ async function handle(message, sender) {
       const c=cleanConfig(Object.fromEntries(Object.entries(message.config||{}).filter(([k])=>settingFields.includes(k)||k==='clearOcrKey')),await defaultSettings());
       if(!['image','ocr'].includes(c.gradingMode))throw Error('阅卷方式无效');
       if(!Number.isFinite(c.requestTimeout)||c.requestTimeout<10||c.requestTimeout>240)throw Error('单次请求超时应为 10～240 秒');
+      try{validateScoringSettings(c);}catch(error){throw Error(error.message.replace(/requestTimeout/,'单次请求超时').replace(/cardDelay/,'提交后间隔').replace(/nextTimeout/,'等待下一题超时'));}
       await chrome.storage.local.set({advancedSettings:Object.fromEntries(settingFields.map(k=>[k,c[k]]))});return {id:null,config:publicSettings(c)};
     });
     case 'LIST_MODELS': { const c=message.settings?await defaultSettings():(await getTask(message.id)).config;return listModels(message.ocr?ocrConfig(c):c,new AbortController().signal); }
@@ -1172,9 +1241,14 @@ async function handle(message, sender) {
     });
     case 'SHOW_MARKS': { await syncMarks(await getTask(message.id));return; }
     case 'FOCUS_TAB': {
-      const task=await getTask(message.id),tab=await tabFor(task),current=await currentPage().catch(()=>null);
-      if(current?.id===tab.id)return {alreadyCurrent:true,tabId:tab.id};
-      await focusTaskPage(task);await syncMarks(task);return {alreadyCurrent:false,tabId:tab.id};
+      const task=await getTask(message.id);
+      const tab=await chrome.tabs.get(task.tabId).catch(()=>null);
+      if(!tab)throw Error('绑定的标签页已关闭');
+      let origin=null;try{origin=new URL(tab.url||tab.pendingUrl).origin;}catch{}
+      if(origin!==task.origin)throw Error('标签页已离开原阅卷网站，请返回后重新确认');
+      const current=await currentPage().catch(()=>null);
+      if(current?.id===tab.id)return {ok:true,alreadyCurrent:true,tabId:tab.id};
+      await focusTaskPage(task);await syncMarks(task);return {ok:true,alreadyCurrent:false,tabId:tab.id};
     }
     default: throw new Error('未知扩展操作');
   }
@@ -1188,6 +1262,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 function notifyPageChanged() { void chrome.runtime.sendMessage({ type: 'PAGE_CHANGED' }).catch(() => {}); }
 chrome.tabs.onActivated.addListener(notifyPageChanged);
+// Switching to a task's own page is how a teacher returns to a task, so tell the
+// panel which task now owns the active tab.
+chrome.tabs.onActivated.addListener(({tabId}) => void notifyTaskTab(tabId));
 chrome.tabs.onUpdated.addListener((id, changes) => {
   if (changes.url || changes.title || changes.status === 'complete') notifyPageChanged();
   if(changes.status==='complete')void (async()=>{

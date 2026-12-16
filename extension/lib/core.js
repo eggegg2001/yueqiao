@@ -16,15 +16,48 @@ export class ManualReviewError extends Error {
 export const DEFAULT_CONFIG = {
   material: '', reference: '', rubric: '', maxScore: '',
   provider: 'deepseek', baseUrl: PROVIDERS.deepseek.url, model: PROVIDERS.deepseek.model,
-  apiKey: '', keyVersion: '', modelProfileId: '', ocrModelProfileId: '', requestTimeout: 240, cardDelay: 2, nextTimeout: 600, paperCount: '',
+  apiKey: '', keyVersion: '', modelProfileId: '', ocrModelProfileId: '', requestTimeout: 240, cardDelay: 0, nextTimeout: 600, paperCount: '',
   rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null,
   subject:'', grade:'', questionType:'', examples:'', otherRequirements:'',
   gradingMode:'image', reflectionEnabled:false, aggregation:'average',
-  // Below this self-reported confidence the paper goes to a teacher instead of
-  // being filled. 0 turns the check off, which is the previous behaviour.
+  // Below this self-reported confidence the paper is handled by reviewPolicy:
+  // ask a teacher, keep the answer, or ask the model again. 0 turns the check off.
   reviewBelow: 0,
+  // 'review' pauses for a teacher | 'trust' fills as returned | 'retry' asks again.
+  reviewPolicy: 'review',
+  // Extra requests when reviewPolicy is 'retry'. 1..5.
+  retryTimes: 1,
+  // Only retryTimes === 1: what to do when the second attempt is still unsure.
+  retryFallback: 'review',
+  // Only retryTimes > 1: how the attempts are combined.
+  retryAggregation: 'average',
   ocrProvider:'qwen', ocrBaseUrl:PROVIDERS.qwen.url, ocrModel:PROVIDERS.qwen.model, ocrApiKey:'', ocrKeyVersion:'',
 };
+
+// Ranges shared by task validation, saved defaults and the settings page.
+export const CONFIG_RANGES = { requestTimeout:[10,240], cardDelay:[0,59], nextTimeout:[5,1800] };
+export const MAX_RETRY_TIMES = 5;
+
+// Round and clamp instead of rejecting, so an old or hand-edited value can never
+// block a run: the contract says retryTimes is clamped to 1..5.
+export function retryAttempts(config){
+  const value=Math.round(Number(config?.retryTimes));
+  return Number.isFinite(value)?Math.min(MAX_RETRY_TIMES,Math.max(1,value)):1;
+}
+
+// Dice overlap over character bigrams. Used to tell "the same question with a
+// different answer card" (small drift) from "a different question" (new stem).
+export function textSimilarity(a,b){
+  const norm=value=>String(value??'').replace(/\s+/g,'');
+  const left=norm(a),right=norm(b);
+  if(left===right)return 1;
+  if(left.length<2||right.length<2)return 0;
+  const grams=value=>{const counts=new Map();for(let i=0;i<value.length-1;i++){const gram=value.slice(i,i+2);counts.set(gram,(counts.get(gram)||0)+1);}return counts;};
+  const leftGrams=grams(left),rightGrams=grams(right);
+  let shared=0;
+  for(const [gram,count] of leftGrams)shared+=Math.min(count,rightGrams.get(gram)||0);
+  return 2*shared/(left.length-1+right.length-1);
+}
 
 export function apiUrl(config, purpose = 'chat') {
   config = resolveModelConfig(config);
@@ -65,12 +98,28 @@ export function validateConfig(c,{runtime=true}={}) {
   const max = Number(c.maxScore);
   if (!Number.isFinite(max) || max <= 0) throw new Error('满分必须大于 0');
   validateModelSettings(c,true);
+  validateScoringSettings(c);
+  // A formal run has to state its timing explicitly; a trial may leave it blank.
+  for (const [key, [min, maxValue]] of Object.entries(CONFIG_RANGES)) {
+    if(!runtime && key!=='requestTimeout')continue;
+    if (String(c[key] ?? '').trim() === '' || !Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);
+  }
+}
+
+// Scoring preferences are also saved as defaults for new tasks, where targets
+// and criteria are absent. Blank timing fields mean "not filled in yet".
+export function validateScoringSettings(c) {
   if (![1, 2, 3].includes(Number(c.rounds))) throw new Error('每题评分次数应为 1～3 次');
   if (!['average','median','min','max','mode'].includes(c.aggregation || 'average')) throw new Error('多轮合分方式无效');
   const reviewBelow=Number(c.reviewBelow||0);
   if(!Number.isFinite(reviewBelow) || reviewBelow<0 || reviewBelow>1) throw new Error('置信度复核条件应为 0～1 之间的数值');
-  for (const [key, min, maxValue] of [['requestTimeout', 10, 240], ['cardDelay', 1, 60], ['nextTimeout', 5, 1800]]) {
-    if(!runtime && key!=='requestTimeout')continue;
+  // Tasks saved before these settings existed have no key at all. Any other
+  // unusable value (blank, null, wrong word) is a real mistake and is rejected.
+  if(!['review','trust','retry'].includes(c.reviewPolicy===undefined?'review':c.reviewPolicy)) throw new Error('人工复核方式应为请求复核、完全信任 AI 或再次尝试');
+  if(!['trust','review','zero'].includes(c.retryFallback===undefined?'review':c.retryFallback)) throw new Error('再次尝试后仍然偏低时的处理方式无效');
+  if(!['review','average','mode'].includes(c.retryAggregation===undefined?'average':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
+  for (const [key, [min, maxValue]] of Object.entries(CONFIG_RANGES)) {
+    if (String(c[key] ?? '').trim() === '') continue;
     if (!Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);
   }
 }

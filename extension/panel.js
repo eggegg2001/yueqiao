@@ -38,7 +38,9 @@ let sheet=null,sheetSaveTimer,taskNameDraft=null,nameEdit=null;
 let taskMenuId=null,taskMenuMarkup='';
 let editingTotalId=null;
 // Keep stored section IDs compatible; the platform confirmation is part of section 1.
-const wizardOrder = [1,4,3,5,6];
+// 7–10 are the one-topic-per-page scoring questionnaire between 试改 and 正式阅卷.
+const questionnaireSteps = [7,8,9,10];
+const wizardOrder = [1,4,3,5,...questionnaireSteps,6];
 function savedWizardStep(task){
   const saved=Number(task.wizardStep)||0,section=saved===2?3:saved;
   // Older drafts may have reached the question before testing their model.
@@ -123,7 +125,7 @@ function advanced(key, title, summary, body) {
   return `<details class="advanced" data-detail="${key}"><summary><h2 class="grading-title">${title}</h2>${summary?`<small>${summary}</small>`:""}</summary><div class="advanced-body">${body}</div></details>`;
 }
 const statuses = { draft:'待配置', ready:'待开始', running:'运行中', paused:'已暂停', completed:'已结束', testing:'测试连接', trial:'试改中' };
-const steps = ['连接阅卷平台', '连接阅卷平台', '评分标准', '评分标准', '连接AI', '测试阅卷', '正式阅卷'];
+const steps = ['连接阅卷平台', '连接阅卷平台', '评分标准', '评分标准', '连接AI', '测试阅卷', '正式阅卷', '评分方式', '人工复核', '时间设置', '本次阅卷份数'];
 const taskNow = () => state.tasks.find(t => t.id === currentId);
 const configNow = () => ({ ...DEFAULT_CONFIG, ...(view==='settings'&&!currentId?state.settings:taskNow()?.config),...(taskNow()?.restartPlan?{restartCount:taskNow().restartPlan.count}:{}), ...edits });
 const running = task => ['running', 'testing', 'trial'].includes(task.status);
@@ -240,9 +242,17 @@ function modelForm(config,ocr=false,draft=null) {
     `<p class="ai-under hint model-list-status" role="status">${modelLoads.has(connectionKey(c))?'正在读取模型…':entry?.error?esc(entry.error)+(options.length?'，暂用已有目录。':'，可手动填写模型 ID。'):live?.length?`已从服务读取 ${live.length} 个模型`:scope==='network'?'填写 Key 后读取可用模型；暂用内置目录。':'点击刷新读取模型列表。'}</p>`+
     `</div>`;
 }
-function modelAdvanced(c) {
+// OCR needs its own model, so its connection lives with the scoring model on the
+// task's AI page; the default settings only decide whether OCR is used.
+function ocrSettings(c) {
   const profiles=state.modelProfiles || [];
-  return `<section class="group-card settings-connection"><h2 class="grading-title">阅卷方式与连接设置</h2>${selectField('阅卷方式','gradingMode',c.gradingMode,[['image','多模态模型直接看图评分'],['ocr','先识别学生作答，再用文字评分']])}${c.gradingMode==='ocr'?`<section class="ocr-settings"><h2>识别模型</h2>${profiles.length&&currentId?`<div class="ocr-profile-list">${profiles.map(p=>button(`${esc(p.model)} · 用于识别`,'use-model-profile','secondary',`data-profile="${esc(p.id)}" data-ocr="true"`)).join('')}</div>`:''}${modelForm(c,true)}</section>`:''}${field('单次请求超时','requestTimeout',c.requestTimeout,{type:'number',unit:'秒',attrs:'min="10" max="240"'})}</section>`;
+  return `<section class="group-card ocr-settings"><h2 class="grading-title">识别模型</h2><p class="group-description">先识别学生作答，再用文字评分。识别不出或评分改写原文时会停止。</p>${profiles.length&&currentId?`<div class="ocr-profile-list">${profiles.map(p=>button(`${esc(p.model)} · 用于识别`,'use-model-profile','secondary',`data-profile="${esc(p.id)}" data-ocr="true"`)).join('')}</div>`:''}${modelForm(c,true)}</section>`;
+}
+// 设置 → 通用设置 edits the defaults a new task starts from, not the open task.
+function settingsDefaultsConfig() {return {...DEFAULT_CONFIG,...state.settings,...edits};}
+function defaultScoringSettings() {
+  const c=settingsDefaultsConfig();
+  return `<section class="group-card"><h2 class="grading-title">默认评分设置</h2><p class="group-description">新建任务时套用这些默认值；单个任务里还可以再改。时间设置同样会作为新任务的初始值。</p>${scoringControls(c)}</section>`;
 }
 function savedConnections(c) {
   const profiles=state.modelProfiles || [];
@@ -254,7 +264,7 @@ function savedConnections(c) {
 }
 function modelPage(task,c) {
   const form=editingModels.has(currentId) || !(state.modelProfiles || []).length;
-  return `${form?`<section class="group-card ai-model-card"><h2 class="grading-title">配置AI模型</h2>${state.modelProfiles?.length?button('选择已保存的AI','show-model-list','text-button'):''}${modelForm(c)}</section>`:savedConnections(c)}<div class="model-test-slot">${modelTestRow(task,c)}</div>`;
+  return `${form?`<section class="group-card ai-model-card"><h2 class="grading-title">配置AI模型</h2>${state.modelProfiles?.length?button('选择已保存的AI','show-model-list','text-button'):''}${modelForm(c)}</section>`:savedConnections(c)}${c.gradingMode==='ocr'?ocrSettings(c):''}<div class="model-test-slot">${modelTestRow(task,c)}</div>`;
 }
 function modelTestRow(task,c) {
   return validConnection(task)?`<span class="connection-badge">${svg('check',14)} 连接成功</span>`:'';
@@ -269,7 +279,10 @@ function updateTestDialog() {
   const task=state.tasks.find(t=>t.id===testingId),node=document.querySelector('#test-dialog-feed');
   if(!task)return;
   const replies=task.keyTest?.at>=testStarted&&validConnection(task)?(task.keyTest.replies || [{role:'AI',model:task.config.model,text:task.keyTest.message}]):[];
-  const content=`<div class="test-bubble test-user"><p>hi</p></div>`+(replies.length?replies.map(r=>`<div class="test-bubble"><strong>${esc(r.role)} <span class="muted">${esc(r.model)}</span></strong><p>你好</p></div>`).join(''):`<div class="test-bubble" role="status"><strong>AI</strong><p>${task.status==='testing'?'<i class="spinner"></i> 正在等待回复…':esc(task.error || '连接未通过，请重新测试')}</p></div>`);
+  // 连接测试失败后会连续重试；后台用 keyTestAttempt 报进度，没有该字段时照常等待。
+  const attempt=task.keyTestAttempt,retrying=Number(attempt?.total)>1&&Number(attempt?.attempt)>1;
+  const waiting=retrying?`正在重试（第 ${Number(attempt.attempt)}/${Number(attempt.total)} 次）…`:'正在等待回复…';
+  const content=`<div class="test-bubble test-user"><p>hi</p></div>`+(replies.length?replies.map(r=>`<div class="test-bubble"><strong>${esc(r.role)} <span class="muted">${esc(r.model)}</span></strong><p>你好</p></div>`).join(''):`<div class="test-bubble" role="status"><strong>AI</strong><p>${task.status==='testing'?`<i class="spinner"></i> ${waiting}`:esc(task.error || '连接未通过，请重新测试')}</p></div>`);
   if(node.innerHTML!==content)node.innerHTML=content;
   setTestDialogState(replies.length?'success':task.status==='testing'?'waiting':'failure');
 }
@@ -322,6 +335,31 @@ async function openAiForRepair(message){
   syncFieldErrors({animate:true,locate:true});
   toast('请先完成连接测试');
 }
+// 后台广播「用户切到了某个任务绑定的标签页」。面板停在任务列表时跟过去，
+// 正在编辑别的任务或面板里还有弹窗时不打断。
+async function openTaskFromTab(id,attempt=0){
+  // Switching tabs should follow the task even when another task's detail is
+  // open. Only a wizard with unsaved edits, a sheet or a running action blocks it.
+  const browsing=view==='list'||view==='monitor';
+  if(!browsing||busy||modelEditor||sheet||quickEdit||document.querySelector('#task-total-dialog')?.open)return;
+  if(id===currentId)return;
+  // A refresh already in flight finishes in a moment; the switch the teacher
+  // just made must not be dropped because of it.
+  if(refreshing||busy){
+    if(attempt<10)setTimeout(()=>void openTaskFromTab(id,attempt+1),250);
+    return;
+  }
+  const task=state.tasks.find(t=>t.id===id);
+  if(!task||task.tabClosed||task.error==='绑定的标签页已关闭，请新建任务')return;
+  try{
+    const opened=await loadTaskForOpening(id);
+    if(view!=='list'&&view!=='monitor')return;
+    const wizardStep=openingWizardStep(opened);
+    quickEdit=null;sheet=null;taskNameDraft=null;nameEdit=null;currentId=id;edits={};
+    step=wizardStep??savedWizardStep(opened);view=wizardStep===null?'monitor':'wizard';
+    render();await refresh(true);
+  }catch{}
+}
 function reviewCard(task) {
   const r=task.review;
   if(!r)return '';
@@ -344,12 +382,12 @@ function phaseText(phase,imageWait) {
 }
 function badge(task) { return `<span class="badge ${esc(task.status)}">${svg(({draft:'settings-2',ready:'check',running:'play',paused:'pause',completed:'check',testing:'link',trial:'activity'})[task.status]||'activity',12)}${statuses[task.status] || task.status}</span>`; }
 function pageIdentity(task) {
-  return `<div class="task-page-identity"><span>${esc(task.tabTitle)}</span>${pageUrl(task.url)}</div>`;
+  // The page title is enough to tell two grading pages apart; URLs are noise here.
+  return `<div class="task-page-identity"><span>${esc(task.tabTitle)}</span></div>`;
 }
-function pageUrl(url) {return `<span class="task-page-url" title="${esc(url)}">${esc(url)}</span>`;}
 function pageOpenButton(task) {
   if(!task||task.tabClosed||task.error==='绑定的标签页已关闭，请新建任务')return '';
-  return button(svg('external-link',14)+'打开标签页','focus','secondary page-open',`data-id="${esc(task.id)}" title="切换到此任务绑定的标签页"`);
+  return button(svg('external-link',14)+'打开当前阅卷页','focus','secondary page-open',`data-id="${esc(task.id)}" title="切换到当前阅卷页面"`);
 }
 function pageHeading(title,task=taskNow()) {return `<div class="page-heading"><h1>${title}</h1>${pageOpenButton(task)}</div>`;}
 function taskActivity(task) {
@@ -371,7 +409,6 @@ function taskCount(task) {
   const {done,total}=taskProgress(task);
   return total===null?'待设置份数':`${done}/${total} 份`;
 }
-function taskCountEditor(task){return `<span class="task-count"><strong>${taskCount(task)}</strong>${button('修改任务数','edit-total','task-neutral edit-total',`data-id="${task.id}"`)}</span>`;}
 function needsConfiguration(task){
   if(task.summaryOnly)return task.configurationIncomplete;
   if(task.status==='completed')return Boolean(task.restartPlan);
@@ -380,12 +417,14 @@ function needsConfiguration(task){
 }
 function taskControls(task) {
   let controls='';
-  if(running(task))controls=button(svg('pause',16)+'暂停','pause','secondary',`data-id="${task.id}"`)+button(svg('close',14)+'终止','finish','secondary',`data-id="${task.id}"`);
+  if(running(task))controls=button(svg('pause',16)+'暂停','pause','secondary',`data-id="${task.id}"`);
   else if(task.status!=='completed'||task.restartPlan){
     controls=needsConfiguration(task)?button(svg('settings-2',16)+'继续配置','continue-config','task-neutral',`data-id="${task.id}"`):button(svg('play',16)+(task.status==='paused'?'继续':'开始'),'resume','secondary',`data-id="${task.id}"`);
-    if(task.status==='paused')controls+=button(svg('close',14)+'终止','finish','secondary',`data-id="${task.id}"`);
   }
-  return `<div class="task-controls">${controls}${task.status==='completed'&&!task.restartPlan?button(svg('rotate-ccw',16)+'重新开始','restart','secondary',`data-id="${task.id}"`):''}${deleteButton(task.id)}</div>`;
+  if(task.status==='completed'&&!task.restartPlan)controls+=button(svg('rotate-ccw',16)+'重新开始','restart','secondary',`data-id="${task.id}"`);
+  // 终止, 复制, 删除 and the rest live behind 更多 so the page keeps one primary action.
+  controls+=button('<span class="task-menu-dots" aria-hidden="true"><i></i><i></i><i></i></span> 更多','task-menu','task-neutral task-menu-trigger',`data-id="${task.id}" aria-label="更多操作：${esc(task.name)}" aria-haspopup="menu" aria-controls="task-action-menu" aria-expanded="${taskMenuId===task.id}"`);
+  return `<div class="task-controls">${controls}</div>`;
 }
 function taskName(task,heading='h2') {
   if(nameEdit?.id===task.id)return `<div class="task-name-editor"><input id="task-name-${esc(task.id)}" class="task-name-input" data-task-name="${esc(task.id)}" value="${esc(nameEdit.value)}" maxlength="80" aria-label="任务名称" aria-describedby="task-name-error-${esc(task.id)}" ${nameEdit.error?'aria-invalid="true"':''} ${nameEdit.saving?'readonly aria-busy="true"':''}><p id="task-name-error-${esc(task.id)}" class="field-alert" role="alert" ${nameEdit.error?'':'hidden'}>${esc(nameEdit.error)}</p></div>`;
@@ -397,14 +436,17 @@ function taskCard(task) {
   if(closed)return `<article data-task-id="${task.id}" class="task-card closed-task"><h2>${esc(task.name)}</h2>${errorBox(task)}<div class="task-actions task-card-actions">${deleteButton(task.id)}</div></article>`;
   return `<article data-task-id="${task.id}" class="task-card ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}"><div class="task-name-row">${taskName(task)}${button('<span class="task-menu-dots" aria-hidden="true"><i></i><i></i><i></i></span>','task-menu','task-neutral task-menu-trigger',`data-id="${task.id}" aria-label="更多操作：${esc(task.name)}" aria-haspopup="menu" aria-controls="task-action-menu" aria-expanded="${taskMenuId===task.id}"`)}</div>${taskStatus(task)}${configuring?'':`<div class="task-metrics"><strong>${taskCount(task)}</strong></div>`}<div class="task-actions task-card-actions task-card-footer">${button(configuring?'继续配置':'打开',configuring?'continue-config':'open','task-neutral task-detail',`data-id="${task.id}"`)}</div></article>`;
 }
-function taskMenuItems(task){
+function taskMenuItems(task,context='list'){
   const attrs=`data-id="${esc(task.id)}" role="menuitem" tabindex="-1"`;
   let items='';
   if(running(task))items+=button(svg('pause',16)+'暂停','pause','task-neutral',attrs);
   else if(task.status==='paused'&&!needsConfiguration(task))items+=button(svg('play',16)+'继续','resume','task-neutral',attrs);
   if(running(task)||task.status==='paused')items+=button(svg('close',16)+'终止','finish','task-neutral',attrs);
   if(task.status==='completed'&&!task.restartPlan)items+=button(svg('rotate-ccw',16)+'重新开始','restart','task-neutral',attrs);
-  return items+button(svg('clipboard',16)+'复制任务','copy-task','task-neutral',attrs)+deleteButton(task.id).replace('<button ','<button role="menuitem" tabindex="-1" ');
+  items+=button(svg('clipboard',16)+'复制任务','copy-task','task-neutral',attrs);
+  if(!task.tabClosed&&task.error!=='绑定的标签页已关闭，请新建任务')items+=button(svg('external-link',16)+'打开标签页','focus','task-neutral',attrs);
+  if(context==='monitor'&&taskProgress(task).total!==null)items+=button(svg('pencil',16)+'修改任务数','edit-total','task-neutral',attrs);
+  return items+deleteButton(task.id).replace('<button ','<button role="menuitem" tabindex="-1" ');
 }
 function closeTaskMenu(){
   const menu=document.querySelector('#task-action-menu');
@@ -415,8 +457,8 @@ function syncTaskMenu(){
   const menu=document.querySelector('#task-action-menu');
   if(!taskMenuId)return;
   const task=state.tasks.find(t=>t.id===taskMenuId),trigger=app.querySelector(`[data-action="task-menu"][data-id="${CSS.escape(taskMenuId)}"]`);
-  if(view!=='list'||!task||!trigger){closeTaskMenu();return;}
-  const items=taskMenuItems(task);
+  if(!['list','monitor'].includes(view)||!task||!trigger){closeTaskMenu();return;}
+  const items=taskMenuItems(task,view==='monitor'?'monitor':'list');
   if(taskMenuMarkup!==items){
     const focused=menu.contains(document.activeElement)?document.activeElement.dataset.action:null;
     menu.innerHTML=items;taskMenuMarkup=items;
@@ -431,7 +473,7 @@ function openTaskMenu(trigger){
   if(taskMenuId===trigger.dataset.id){closeTaskMenu();return;}
   closeTaskMenu();taskMenuId=trigger.dataset.id;
   const menu=document.querySelector('#task-action-menu');
-  taskMenuMarkup=taskMenuItems(state.tasks.find(t=>t.id===taskMenuId));menu.innerHTML=taskMenuMarkup;menu.showPopover();syncTaskMenu();
+  taskMenuMarkup=taskMenuItems(state.tasks.find(t=>t.id===taskMenuId),view==='monitor'?'monitor':'list');menu.innerHTML=taskMenuMarkup;menu.showPopover();syncTaskMenu();
   menu.querySelector('[role="menuitem"]')?.focus({preventScroll:true});
 }
 function focusTaskName(id){
@@ -473,7 +515,7 @@ function aboutPage(){
 }
 function settingsPage(){
   const label=settingsTabs.find(([id])=>id===settingsTab)[1];
-  const content=settingsTab==='about'?aboutPage():settingsTab==='models'?settingsModels():settingsTab==='storage'?`<section class="group-card"><h2 class="grading-title">储存位置</h2><p class="hint">阅卷记录（包括答题卡图片）、运行日志的储存位置。</p><p class="storage-current-path" title="${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}">${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}</p><div class="storage-actions">${button(svg('folder-open',16)+'管理储存位置','data-storage','secondary')}</div></section>`:settingsTab==='general'?`<p class="page-subtitle">${currentId?'当前任务：'+esc(taskNow().name):'以下设置用于新建任务'}</p>${modelAdvanced(configNow())}<section class="group-card"><h2 class="grading-title">提醒</h2><label class="check-row"><input type="checkbox" id="field-reviewSound" data-action="toggle-review-sound" ${reviewSound?'checked':''}><span>人工复核时播放提示音</span></label><p class="hint">关闭后仍会闪烁扩展图标并弹出系统通知，只是不响铃。</p></section><div class="developer-entry">${button(svg('notebook-text',16)+'开发者日志','developer-logs','secondary')}</div><footer class="step-footer"><div class="step-actions">${button('保存','save-settings','next')}</div></footer>`:trashContent();
+  const content=settingsTab==='about'?aboutPage():settingsTab==='models'?settingsModels():settingsTab==='storage'?`<section class="group-card"><h2 class="grading-title">储存位置</h2><p class="hint">阅卷记录（包括答题卡图片）、运行日志的储存位置。</p><p class="storage-current-path" title="${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}">${esc(storageSettings?.active?storageSettings.name:'浏览器本地储存')}</p><div class="storage-actions">${button(svg('folder-open',16)+'管理储存位置','data-storage','secondary')}</div></section>`:settingsTab==='general'?`<p class="page-subtitle">以下设置用于新建任务</p>${defaultScoringSettings()}<section class="group-card"><h2 class="grading-title">提醒</h2><label class="check-row"><input type="checkbox" id="field-reviewSound" data-action="toggle-review-sound" ${reviewSound?'checked':''}><span>人工复核时播放提示音</span></label><p class="hint">关闭后仍会闪烁扩展图标并弹出系统通知，只是不响铃。</p></section><div class="developer-entry">${button(svg('notebook-text',16)+'开发者日志','developer-logs','secondary')}</div><footer class="step-footer"><div class="step-actions">${button('保存','save-settings','next')}</div></footer>`:trashContent();
   return `<button class="back-link" data-action="leave-settings">${svg('back',16)} 返回</button><section class="question settings-page"><h1>设置</h1><div class="settings-tabs" role="tablist" aria-label="设置分类">${settingsTabs.map(([id,text])=>`<button type="button" role="tab" id="settings-tab-${id}" data-action="settings-tab" data-tab="${id}" ${id==='about'?`aria-label="${websiteInfo.hasUpdate?'关于，有新版本':'关于'}"`:''} aria-selected="${settingsTab===id}" aria-controls="settings-panel" tabindex="${settingsTab===id?'0':'-1'}">${text}${id==='about'?updateDot():''}</button>`).join('')}</div><div id="settings-panel" role="tabpanel" aria-labelledby="settings-tab-${settingsTab}" data-tab="${settingsTab}" tabindex="0" aria-label="${label}">${content}</div></section>`;
 }
 function platformIntro() {
@@ -496,31 +538,65 @@ function confirmationPage() {
 function materialFields(c) {
   return `<div class="fields-row">${field('科目','subject',c.subject,{optional:true,placeholder:'如数学'})}${field('年级','grade',c.grade,{optional:true,placeholder:'如初二'})}</div>${field('题型','questionType',c.questionType,{optional:true,placeholder:'如计算题、阅读简答、作文'})}${field('题目材料','material',c.material,{area:true,showLabel:true,optional:true,placeholder:'填写题干、阅读材料或题目背景。'})}`;
 }
-// First-run defaults for 评分设置; the sheet and the wizard both render these.
-function scoringControls(c) {
+// 评分设置 fields are shared by the one-topic-per-page questionnaire, the sheet
+// and the default settings, so every surface edits exactly the same keys.
+const reviewBelowChoices=[['0','不检查'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']];
+function reviewPolicyOf(c){return ['review','trust','retry'].includes(c.reviewPolicy)?c.reviewPolicy:'review';}
+function retryTimesOf(c){const n=Math.round(Number(c.retryTimes)||1);return Math.max(1,Math.min(5,Number.isFinite(n)?n:1));}
+function scoringModeFields(c) {
   return selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+
     (Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+
     `<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label>`+
-    selectField('置信度低于此值转人工复核','reviewBelow',String(Number(c.reviewBelow||0)),[['0','不检查置信度'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']])+
-    `<p class="hint">模型自报置信度低于设定值时，这份答卷不填分，暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。</p>`;
+    `<label class="check-row"><input type="checkbox" id="field-ocrMode" data-ocr-mode ${c.gradingMode==='ocr'?'checked':''}><span>先识别文字后请求阅卷：先用识别模型转写学生作答，再按文字评分。关闭时直接看图评分。</span></label>`;
+}
+function reviewFields(c) {
+  const policy=reviewPolicyOf(c),times=retryTimesOf(c);
+  const fallback=['trust','review','zero'].includes(c.retryFallback)?c.retryFallback:'review';
+  const aggregation=['review','average','mode'].includes(c.retryAggregation)?c.retryAggregation:'average';
+  const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，按下面的方式处理。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
+  return selectField('置信度最低值','reviewBelow',String(Number(c.reviewBelow||0)),reviewBelowChoices)+
+    selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
+    (policy==='retry'?selectField('再次尝试几次','retryTimes',times,[[1,'1 次'],[2,'2 次'],[3,'3 次'],[4,'4 次'],[5,'5 次']]):'')+
+    (policy==='retry'&&times===1?selectField('如果置信度又很低','retryFallback',fallback,[['trust','直接相信AI'],['review','人工复核'],['zero','直接判0分']]):'')+
+    (policy==='retry'&&times>1?selectField('多轮合分方式','retryAggregation',aggregation,[['review','分差过大（大于满分的 50%）人工复核'],['average','取平均'],['mode','取众数（无众数取平均）']]):'')+
+    `<p class="hint">${hint}</p>`;
+}
+function timingFields(c,withTimeout=false) {
+  return field('提交后间隔','cardDelay',c.cardDelay ?? DEFAULT_CONFIG.cardDelay,{type:'number',unit:'秒',attrs:'min="0" max="59" step="any"'})+
+    (withTimeout?field('换卷超时时间','nextTimeout',c.nextTimeout ?? DEFAULT_CONFIG.nextTimeout,{type:'number',unit:'秒',attrs:'required min="5" max="1800" step="any"',hint:'提交后超过此时间仍未出现新答卷，任务会暂停。'}):'');
+}
+function scoringControls(c) {
+  return `<div class="scoring-group"><h3>评分方式</h3><div class="grading-fields">${scoringModeFields(c)}</div></div>`+
+    `<div class="scoring-group"><h3>人工复核</h3><div class="grading-fields">${reviewFields(c)}</div></div>`+
+    `<div class="scoring-group"><h3>时间设置</h3><div class="grading-fields">${timingFields(c,true)}</div></div>`;
 }
 // 评分设置 is its own page: it changes how every paper is graded, not which model is used.
 function scoringSheet(c) {
-  return `<section class="group-card"><h2 class="grading-title">评分设置</h2><div class="grading-fields">${scoringControls(c)}</div></section>`;
+  return `<section class="group-card"><h2 class="grading-title">评分设置</h2>${scoringControls(c)}</section>`;
+}
+function countField(c){
+  const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
+  return field('本次阅卷份数',countKey,c[countKey]??'',{hideLabel:true,type:'number',unit:'份',placeholder:'请输入阅卷份数',attrs:'required min="1" step="1"'});
 }
 function runtimeFields(c) {
-  const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
-  return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${field('本次阅卷份数',countKey,c[countKey]??'',{hideLabel:true,type:'number',unit:'份',placeholder:'请输入阅卷份数',attrs:'required min="1" step="1"'})}</section>`+advanced('timing','时间设置','',field('提交后间隔','cardDelay',c.cardDelay ?? 2,{type:'number',unit:'秒',attrs:'required min="1" max="60" step="any"'})+field('换卷超时时间','nextTimeout',c.nextTimeout ?? DEFAULT_CONFIG.nextTimeout,{type:'number',unit:'秒',attrs:'required min="5" max="1800" step="any"',hint:'提交后超过此时间仍未出现新答卷，任务会暂停。'}));
+  return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`+advanced('timing','时间设置','',timingFields(c,true));
 }
 function maxScoreField(c) {
   return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></section>`;
 }
 function scoringSummary(c){
-  const rounds=`每题 ${Number(c.rounds||1)} 次`,floor=Number(c.reviewBelow||0);
-  return rounds+(floor>0?` · 置信度低于 ${Math.round(floor*100)}% 复核`:'');
+  const floor=Number(c.reviewBelow||0),policy=reviewPolicyOf(c);
+  const tail=floor>0?`${Math.round(floor*100)}% 以下${policy==='trust'?'照填':policy==='retry'?`再试 ${retryTimesOf(c)} 次`:'复核'}`:'不查置信度';
+  return `每题 ${Number(c.rounds||1)} 次 · ${tail}`;
 }
 function quickEditLinks(task,monitor=false) {
-  const c=task.config,items=[...(!monitor?[['1','连接阅卷平台',task.tabTitle,'external-link']]:[]),['scoring',monitor?'修改评分设置':'评分设置',scoringSummary(c),'settings-2'],['4',monitor?'修改AI':'AI',c.model?`${PROVIDERS[c.provider]?.name||c.provider} · ${c.model}`:'尚未选择 AI 模型','server'],['3',monitor?'修改评分标准':'评分标准','参考答案、评分标准','clipboard-list']];
+  const c=task.config,items=[
+    ['1','阅卷页面',task.tabTitle||'尚未绑定阅卷页面','external-link'],
+    ['4',monitor?'修改AI':'AI',c.model?`${PROVIDERS[c.provider]?.name||c.provider} · ${c.model}`:'尚未选择 AI 模型','server'],
+    ['3',monitor?'修改评分标准':'评分标准','参考答案、评分标准','clipboard-list'],
+    // 评分设置按试改之后才配置：测试阅卷页不出现，正式阅卷页与任务页都有。
+    ...(monitor||step===6?[['scoring',monitor?'修改评分设置':'评分设置',scoringSummary(c),'settings-2']]:[]),
+  ];
   return `<div class="config-summaries" aria-label="任务配置">${items.map(([section,title,description,icon])=>`<button type="button" class="config-summary" data-action="open-sheet" data-section="${section}" >${svg(icon,20)}<span><strong>${title}</strong><small>${esc(description)}</small></span>${svg('chevron-left',16)}</button>`).join('')}</div>`;
 }
 function scoreResult(result) {
@@ -536,11 +612,15 @@ function wizardBody(task) {
   if (step === 3) return advanced('material','题干','',materialFields(c))+
     `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>${maxScoreField(c)}`+
     `<section class="grading-section"><h3>参考答案</h3><div class="grading-fields">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></section>`+
-    `<section class="grading-section"><h3>评分标准</h3><div class="grading-fields">`+field('评分标准', 'rubric', c.rubric, { area:true, attrs:'required', placeholder:rubricExamples.map(example=>example.title+'\n'+example.text).join('\n\n'), placeholderExamples:rubricExamples })+`</div></section></section>`+
-    `<div class="grading-fields">`+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,showLabel:true,optional:true,placeholder:'答没写不扣分。单位错不扣分。'})+`</div></section></section>`+
-    `<details class="advanced grading-section grading-examples" data-detail="examples"><summary><h2 class="grading-title">评价示例</h2><p class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</p></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,showLabel:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details>`;
+    `<section class="grading-section"><h3>评分标准</h3><div class="grading-fields">`+field('评分标准', 'rubric', c.rubric, { area:true, attrs:'required', placeholder:rubricExamples.map(example=>example.title+'\n'+example.text).join('\n\n'), placeholderExamples:rubricExamples })+`</div></section>`+
+    `<section class="grading-section"><h3>其他评分要求</h3><div class="grading-fields">`+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,placeholder:'答没写不扣分。单位错不扣分。'})+`</div></section>`+
+    `<details class="advanced grading-examples" data-detail="examples"><summary><div class="grading-examples-text"><h3>评价示例</h3><span class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</span></div></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details></section>`;
   if (step === 4) return modelPage(task,c);
   if (step === 5) return `${quickEditLinks(task)}<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div>${!task.keyTest?'<div class="callout" role="status">请先测试阅卷 AI 连接。</div>':''}${task.status === 'trial' ? `<div class="phase"><i class="spinner"></i>${phaseText(task.phase,task.imageWait)}</div>` : ''}${task.trial ? `<div class="trial-summary"><strong>${Number(task.trial.result.scores.reduce((sum,score) => sum + score,0).toFixed(8))}<small> / ${c.maxScore} 分</small></strong><span>试改得分</span></div>` : ''}`;
+  if (step === 7) return `<section class="group-card"><div class="grading-fields">${scoringModeFields(c)}</div></section>`;
+  if (step === 8) return `<section class="group-card"><div class="grading-fields">${reviewFields(c)}</div></section>`;
+  if (step === 9) return `<section class="group-card"><div class="grading-fields">${timingFields(c)}</div></section>`;
+  if (step === 10) return `<section class="group-card"><h2 class="grading-title">这次要阅多少份</h2><p class="group-description">只统计本轮新增提交，试改和之前几轮记录都会保留。</p>${countField(c)}</section>`;
   return `${quickEditLinks(task)}${runtimeFields(c)}`;
 }
 function primaryAction(task) {
@@ -556,14 +636,24 @@ function wizard(task) {
   if (step === 0) return confirmationPage();
   const title=steps[step];
   const blocked=running(task) || task.pendingPick || localPick || selectingProfile;
+  const questionnaire=questionnaireSteps.includes(step);
   const footer=quickEdit
     ? `<button class="previous" data-action="return-trial" ${running(task)?'disabled':''}>${svg('back',16)} 返回试改</button><div class="step-actions">${button('保存并返回','save-return','next',blocked?'disabled':'')}</div>`
-    : `${step===1?'':`<button class="previous" data-action="previous" ${running(task)?'disabled':''}>${svg('back',16)} 上一步</button>`}<div class="step-actions">${primaryAction(task)}</div>`;
-  return `<div class="wizard"><section class="question">${pageHeading(title,task)}${step===5?'<p class="page-subtitle">你已完成配置，请先试改一题。</p>':''}${errorBox(task)}<div class="form-fields">${wizardBody(task)}</div><footer class="step-footer">${footer}</footer></section></div>`;
+    : `${step===1||step===7?'':`<button class="previous" data-action="previous" ${running(task)?'disabled':''}>${svg('back',16)} 上一步</button>`}<div class="step-actions">${questionnaire?button('全部跳过','skip-questionnaire','secondary',blocked?'disabled':''):''}${primaryAction(task)}</div>`;
+  const subtitle=step===5?'<p class="page-subtitle">你已完成配置，请先试改一题。</p>':step===7?'<p class="page-subtitle">试改通过了。下面几页用来设置正式阅卷的评分方式，每页一项；不需要的话可以「全部跳过」，按默认值开始。</p>':'';
+  return `<div class="wizard"><section class="question">${pageHeading(title,task)}${subtitle}${errorBox(task)}<div class="form-fields">${wizardBody(task)}</div><footer class="step-footer">${footer}</footer></section></div>`;
+}
+// The reference answer sits directly under the task name so a teacher can see at
+// a glance which question this task grades. Long answers collapse, not scroll away.
+function referenceCard(task) {
+  const reference=String(task.config?.reference||'').trim();
+  if(!reference)return `<section class="reference-card is-empty"><h2 class="reference-title">参考答案</h2><p class="reference-empty">尚未填写参考答案</p></section>`;
+  const preview=reference.length>140?`${reference.slice(0,140)}…`:reference;
+  return `<details class="advanced reference-card" data-detail="reference"><summary><div class="reference-text"><h2 class="reference-title">参考答案</h2><p class="reference-preview">${esc(preview)}</p></div></summary><div class="advanced-body reference-body prewrap">${esc(reference)}</div></details>`;
 }
 function monitorOverview(task) {
   const configuring=!running(task)&&needsConfiguration(task);
-  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading">${taskName(task,'h1')}</div>${reviewCard(task)}${configuring?'':`<p class="task-progress">${taskCountEditor(task)}</p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-page-actions">${pageOpenButton(task)}${button('复制任务','copy-task','task-neutral',`data-id="${task.id}"`)}</div><div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
+  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading"><div class="task-name-row">${taskName(task,'h1')}${pageOpenButton(task)}</div></div>${referenceCard(task)}${reviewCard(task)}${configuring?'':`<p class="task-progress"><strong>${taskCount(task)}</strong></p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
 }
 function monitorRecords(task) {
   return `<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div><section class="group-card"><div class="section-row"><h2 class="grading-title">阅卷记录</h2>${button('查看详情 '+svg('external-link',14),'records','text-button')}</div><div class="recent-records">${task.history.slice(-3).reverse().map((r,i)=>`<div class="recent-record"><span><strong>第 ${(task.historyCount??task.history.length)-i} 份</strong><small>${new Date(r.at).toLocaleTimeString()}</small></span><b>${esc(r.result.scores.join(' / '))} 分</b><small>${r.submissionState==='clicked'?'已点击提交':r.submissionState==='blocked'?'未点击提交':r.submissionState==='review'?'人工复核，未填分':'待核对'}</small></div>`).join('')||'<p class="hint">暂无阅卷记录</p>'}</div></section>`;
@@ -649,13 +739,19 @@ function scheduleConfigSave(){
     if(view==='settings')await saveSettings();else await save();
   }catch(error){if(error.fieldErrors)showFieldErrors(error);else toast(error.message);}},400);
 }
+function validateTiming(c){
+  const errors=[];
+  // 0 is the intended default: some platforms need no pause after submitting.
+  for(const [key,min,max,label] of [['cardDelay',0,59,'提交后间隔'],['nextTimeout',5,1800,'换卷超时']]){
+    if(c[key]===''||!Number.isFinite(Number(c[key]))||Number(c[key])<min||Number(c[key])>max)errors.push([key,`请填写${label}（${min}～${max}）`]);
+  }
+  return errors;
+}
 function validateRuntime(c){
   const errors=[];
   const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
   try{restartCount(countKey==='restartCount'?(c.restartCount??taskNow().restartPlan.count):c.paperCount);}catch(error){errors.push([countKey,error.message]);}
-  for(const [key,min,max,label] of [['cardDelay',1,60,'提交后间隔'],['nextTimeout',5,1800,'换卷超时']]){
-    if(c[key]===''||!Number.isFinite(Number(c[key]))||Number(c[key])<min||Number(c[key])>max)errors.push([key,`请填写${label}（${min}～${max}）`]);
-  }
+  errors.push(...validateTiming(c));
   if(errors.length)throw Object.assign(Error(errors[0][1]),{fieldErrors:errors});
 }
 function autosize(node) {
@@ -691,7 +787,7 @@ function syncTaskSurface(){
 const taskScroll=()=>document.querySelector('#task-sheet').open?document.querySelector('#task-sheet-content').scrollTop:window.scrollY;
 function scrollTaskTo(top){if(document.querySelector('#task-sheet').open)document.querySelector('#task-sheet-content').scrollTo(0,top);else window.scrollTo(0,top);}
 function render() {
-  if(view!=='list')closeTaskMenu();
+  if(view!=='list'&&view!=='monitor')closeTaskMenu();
   const taskDialog=document.querySelector('#task-sheet'),home=document.querySelector('#task-home');
   const isTask=['new','wizard','monitor'].includes(view);
   const openingTask=isTask&&!taskDialog.open;
@@ -729,7 +825,7 @@ function render() {
   if(errorRoute!==route){fieldErrors.clear();errorRoute=route;}
   const currentTask=taskNow();
   const liveConfig=configNow();
-  for(const [key,min,max] of [['cardDelay',1,60],['nextTimeout',5,1800]])if(liveConfig[key]!==''&&Number.isFinite(Number(liveConfig[key]))&&Number(liveConfig[key])>=min&&Number(liveConfig[key])<=max)fieldErrors.delete(key);
+  for(const [key,min,max] of [['cardDelay',0,59],['nextTimeout',5,1800]])if(liveConfig[key]!==''&&Number.isFinite(Number(liveConfig[key]))&&Number(liveConfig[key])>=min&&Number(liveConfig[key])<=max)fieldErrors.delete(key);
   const pickPositions=new Map([...app.querySelectorAll('.pick-control')].map(node=>[node.dataset.kind,{rect:node.getBoundingClientRect(),selected:node.closest('.target-section').classList.contains('is-selected')}]));
   for(const [key,value] of [['image',currentTask?.config.imageTarget],['score',currentTask?.config.scoreTargets?.length===1],['submit',currentTask?.config.submitTarget],['test',currentTask?.keyTest],['trial',currentTask?.trial]]){
     if(value)fieldErrors.delete(key);
@@ -792,12 +888,15 @@ async function refresh(force = false) {
   }
 }
 async function saveSettings(){
-  const c=configNow();
-  if(!Number.isFinite(Number(c.requestTimeout))||Number(c.requestTimeout)<10||Number(c.requestTimeout)>240)throw Object.assign(Error('单次请求超时应为 10～240 秒'),{fieldErrors:[['requestTimeout','请填写 10～240 秒']]});
+  // 通用设置 always edits the stored defaults, even when settings were opened
+  // from a task, so validation must look at that config rather than the task.
+  const errors=validateTiming(settingsDefaultsConfig()).filter(([key])=>key==='cardDelay');
+  if(errors.length)throw Object.assign(Error(errors[0][1]),{fieldErrors:errors});
   return save();
 }
 async function save(nextStep = step) {
-  if(view==='settings'&&!currentId){
+  // 通用设置 only edits the defaults for new tasks, even when opened from a task.
+  if(view==='settings'){
     const config={...edits},saved=await bridge({type:'SAVE_SETTINGS',config});state.settings=saved.config;await loadKeys(null);
     for(const [key,value] of Object.entries(config))if(edits[key]===value)delete edits[key];if(Object.keys(config).length)toast('已保存配置');return saved;
   }
@@ -838,6 +937,12 @@ function validateStep(task, index = step) {
   // trial; the gate only protects the very first run.
   const started=(task.submitted||0)>0 || (task.history||[]).length>0;
   if (index === 5 && !task.trial && !started) errors.push(['trial','请先完成当前配置的试改']);
+  if(index===9)errors.push(...validateTiming(c).filter(([key])=>key==='cardDelay'));
+  if(index===10){
+    const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
+    try{restartCount(countKey==='restartCount'?(c.restartCount??taskNow().restartPlan.count):c.paperCount);}catch(error){errors.push([countKey,error.message]);}
+    errors.push(...validateTiming(c).filter(([key])=>key==='cardDelay'));
+  }
   if(index===6)validateRuntime(c);
   if (errors.length) throw Object.assign(new Error(errors[0][1]),{fieldErrors:errors});
 }
@@ -1027,6 +1132,12 @@ async function action(name, node) {
     const back=quickEdit;quickEdit=null;
     await save(back.returnStep);
     await changeWizardPage(()=>{step=back.returnStep;render();});scrollTaskTo(back.scroll);return;
+  }
+  if (name === 'skip-questionnaire') {
+    // Skipping keeps whatever is already saved; unfinished edits are dropped.
+    if(taskNow()?.pendingPick)await bridge({type:'CANCEL_PICK',id});
+    edits={};await save(6);
+    await changeWizardPage(()=>{step=6;render();});scrollTaskTo(0);return;
   }
   if (name === 'open-demo') {
     const bindCurrent = Boolean(currentId)&&(view==='wizard'&&[0,1].includes(step)||sheet?.section==='1');
@@ -1245,12 +1356,14 @@ document.addEventListener('input', event => {
     return;
   }
   if (event.target.id === 'launch-confirm') launchConfirmed = event.target.checked;
+  // 先识别文字后请求阅卷 is a switch over the stored 'image' / 'ocr' values.
+  if(event.target.matches('[data-ocr-mode]')){edits.gradingMode=event.target.checked?'ocr':'image';scheduleConfigSave();return;}
   const key = event.target.dataset.field;
   if(key)clearFieldError(key);
   if(event.target.id==='launch-confirm')clearFieldError('launch-confirm');
   if(event.target.matches('textarea[data-autosize]'))autosize(event.target);
   if(key==='taskName'){taskNameDraft=event.target.value;return;}
-  if (key) { edits[key] = event.target.type==='checkbox'?event.target.checked:['maxScore','cardDelay','nextTimeout'].includes(key) && event.target.value===''?'':['maxScore','rounds','requestTimeout','cardDelay','nextTimeout'].includes(key) ? Number(event.target.value) : event.target.value; }
+  if (key) { edits[key] = event.target.type==='checkbox'?event.target.checked:['maxScore','cardDelay','nextTimeout'].includes(key) && event.target.value===''?'':['maxScore','rounds','requestTimeout','cardDelay','nextTimeout','retryTimes'].includes(key) ? Number(event.target.value) : event.target.value; }
   if(key==='customModel')edits.model=event.target.value;
   if(key==='ocrCustomModel')edits.ocrModel=event.target.value;
   if(key==='customModel'){
@@ -1310,7 +1423,8 @@ document.addEventListener('change', event => {
     const ocr=key.startsWith('ocr'),c=ocr?ocrConfig(configNow()):configNow();
     if(c.baseUrl && (c.apiKey || c.hasKey || !requiresKey(c.provider)))void discover(ocr,true);
   }
-  if(key==='gradingMode' || key==='rounds')render();
+  // 评分设置的联动项改完立刻显示/隐藏后续问题，不用刷新。
+  if(['gradingMode','rounds','reviewPolicy','retryTimes'].includes(key))render();
   if(key)scheduleConfigSave();
 });
 const disclosureAnimations=new WeakMap();
@@ -1466,6 +1580,8 @@ document.querySelector('#close-image-dialog').addEventListener('click',()=>docum
   });
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (sender.id === chrome.runtime.id && message.type === 'PAGE_CHANGED' && (view === 'new' || view==='monitor' || (view === 'wizard' && step === 0))) void refresh(true);
+    // 用户切到某个任务绑定的阅卷标签页时，面板跟到那个任务的页面上。
+    if (sender.id === chrome.runtime.id && message.type === 'TASK_TAB_ACTIVATED' && message.id) void openTaskFromTab(message.id);
   });
 }
 const TOUR_KEY='tourDone';
@@ -1509,12 +1625,17 @@ async function maybeShowFirstRunTour(){
 // The alarm rings until someone looks at the paused paper. Both the first open
 // and any later re-render on screen count, so it never rings at a teacher who is
 // already reading the review.
+// The alarm rings until someone looks at the paused paper. Both the first open
+// and any later re-render on screen count, so it never rings at a teacher who is
+// already reading the review. A new review of the same task is a new alarm.
 let silencedReview='';
 function silenceReview(){
   if(document.visibilityState!=='visible')return;
-  const task=taskNow();
-  if(!task?.review || silencedReview===task.id)return;
-  silencedReview=task.id;
+  const task=taskNow(),review=task?.review;
+  if(!task||!review)return;
+  const stamp=`${task.id}:${review.at||0}`;
+  if(silencedReview===stamp)return;
+  silencedReview=stamp;
   void chrome.runtime.sendMessage({type:'STOP_REVIEW_ALERT',id:task.id}).catch(()=>{});
 }
 document.addEventListener('visibilitychange',silenceReview);

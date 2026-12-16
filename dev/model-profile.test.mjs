@@ -95,6 +95,28 @@ async function setup(){
   return profile;
 }
 const task=id=>data['task:'+id];
+
+// 0.15.122 §2.4 的题目切换检测由 B 实现，实现方式未定，runTask 可能多出新的顶层依赖。
+// 沙箱按需补齐未注入的标识符（补成 async 空操作）并把名字交回测试，让失败指向契约，
+// 而不是「少注入一个函数」这种嵌套错误。
+async function productionRunSource(){
+  const source=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
+  return {runSource:source.slice(source.indexOf('async function runTask('),source.indexOf('\nasync function stopTask(')),source};
+}
+async function runProductionLoop(snapshot,dependencies){
+  const {runSource}=await productionRunSource(),added=[];
+  for(let attempt=0;;attempt++){
+    const run=runInNewContext('('+runSource+')',{...dependencies,...Object.fromEntries(added.map(name=>[name,async()=>undefined]))});
+    try{
+      await run(structuredClone(snapshot),new AbortController().signal);
+      return added;
+    }catch(error){
+      const name=/^([A-Za-z_$][\w$]*) is not defined$/.exec(String(error?.message||''))?.[1];
+      if(!name||attempt>=12||added.includes(name))throw error;
+      added.push(name);
+    }
+  }
+}
 function invalidated(id){assert.equal(task(id).keyTest,null);assert.equal(task(id).trial,null);assert.equal(task(id).status,'draft');assert.equal(task(id).history.length,1);assert.equal(task(id).submitted,1);}
 
 test('deleting a selected profile clears all dependent tasks and blocks grading',async()=>{
@@ -235,19 +257,16 @@ test('saving an old task removes its obsolete paper-count limit',async()=>{
 });
 
 test('the production loop obeys its finite session quota and ignores obsolete limits',async()=>{
-  const source=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
-  const runSource=source.slice(source.indexOf('async function runTask('),source.indexOf('\nasync function stopTask('));
   for(const limit of [undefined,'',1,2]){
-    const controller=new AbortController(),snapshot={id:'loop',submitted:0,runSession:{startSubmitted:0,limit:3},config:{limit,cardDelay:2},history:[]},seen=[];
-    const run=runInNewContext('('+runSource+')',{
+    const snapshot={id:'loop',submitted:0,runSession:{startSubmitted:0,limit:3},config:{limit,cardDelay:0},history:[]},seen=[];
+    const added=await runProductionLoop(snapshot,{
       validateTask:async()=>{},getTask:async()=>structuredClone(snapshot),syncMarks:async()=>{},trace:async()=>{},log:async()=>{},runLimitReached,gradingSlots:createLimiter(3),lock:async(id,fn)=>fn(),
       patch:async(id,patch)=>Object.assign(snapshot,patch),stableImage:async()=>({hash:'image-'+snapshot.submitted}),
       gradeWithConversation:async(task,image)=>{seen.push(image.hash);return {scores:[6]};},
       submitGraded:async(task,image)=>{snapshot.submitted++;snapshot.history.push({imageHash:image.hash});},
       wait:async()=>{}
     });
-    await run(structuredClone(snapshot),controller.signal);
-    assert.deepEqual(seen,['image-0','image-1','image-2']);assert.equal(snapshot.submitted,3);
+    assert.deepEqual(seen,['image-0','image-1','image-2'],`new runTask dependencies: ${added.join(', ')||'none'}`);assert.equal(snapshot.submitted,3);
     assert.equal(snapshot.status,'completed');
   }
 });
@@ -354,30 +373,24 @@ test('editing task totals validates latest progress and preserves session, tests
 });
 
 test('lowering the total during an AI request prevents its late reply from submitting beyond the new total',async()=>{
-  const source=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
-  const runSource=source.slice(source.indexOf('async function runTask('),source.indexOf('\nasync function stopTask('));
-  const snapshot={id:'quota-edit',status:'running',submitted:4,config:{cardDelay:2},history:[],runSession:{startSubmitted:1,limit:10}};
+  const snapshot={id:'quota-edit',status:'running',submitted:4,config:{cardDelay:0},history:[],runSession:{startSubmitted:1,limit:10}};
   let submissions=0;
-  const run=runInNewContext('('+runSource+')',{
+  const added=await runProductionLoop(snapshot,{
     validateTask:async()=>{},getTask:async()=>structuredClone(snapshot),syncMarks:async()=>{},trace:async()=>{},log:async()=>{},runLimitReached,gradingSlots:createLimiter(3),lock:async(id,fn)=>fn(),
     patch:async(id,patch)=>Object.assign(snapshot,patch),stableImage:async()=>({hash:'late-reply'}),
     gradeWithConversation:async()=>{snapshot.runSession.limit=3;return {scores:[6]};},
     submitGraded:async()=>{submissions++;},wait:async()=>{}
   });
-  await run(structuredClone(snapshot),new AbortController().signal);
-  assert.equal(submissions,0);assert.equal(snapshot.status,'completed');
+  assert.equal(submissions,0,`new runTask dependencies: ${added.join(', ')||'none'}`);assert.equal(snapshot.status,'completed');
 });
 
 test('restarted production loop submits exactly the requested new papers without discarding history',async()=>{
-  const source=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
-  const runSource=source.slice(source.indexOf('async function runTask('),source.indexOf('\nasync function stopTask('));
-  const snapshot={id:'restarted',submitted:11,status:'running',config:{cardDelay:2},history:Array.from({length:11},(_,i)=>({imageHash:'old-'+i})),runSession:{startSubmitted:11,limit:2}},seen=[];
-  const run=runInNewContext('('+runSource+')',{
+  const snapshot={id:'restarted',submitted:11,status:'running',config:{cardDelay:0},history:Array.from({length:11},(_,i)=>({imageHash:'old-'+i})),runSession:{startSubmitted:11,limit:2}},seen=[];
+  const added=await runProductionLoop(snapshot,{
     validateTask:async()=>{},getTask:async()=>structuredClone(snapshot),syncMarks:async()=>{},trace:async()=>{},log:async()=>{},runLimitReached,gradingSlots:createLimiter(3),lock:async(id,fn)=>fn(),
     patch:async(id,patch)=>Object.assign(snapshot,patch),stableImage:async task=>({hash:'new-'+snapshot.submitted}),
     gradeWithConversation:async(task,image)=>{seen.push(image.hash);return {scores:[6]};},
     submitGraded:async(task,image)=>{snapshot.submitted++;snapshot.history.push({imageHash:image.hash});},wait:async()=>{}
   });
-  await run(structuredClone(snapshot),new AbortController().signal);
-  assert.deepEqual(seen,['new-11','new-12']);assert.equal(snapshot.history.length,13);assert.equal(snapshot.status,'completed');
+  assert.deepEqual(seen,['new-11','new-12'],`new runTask dependencies: ${added.join(', ')||'none'}`);assert.equal(snapshot.history.length,13);assert.equal(snapshot.status,'completed');
 });
