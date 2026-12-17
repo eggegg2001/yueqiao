@@ -222,7 +222,7 @@ test('an identical prior image remains protected even if a different node or URL
 });
 import {connectionSignature,trialSignature,updateValidation} from '../extension/lib/validation.js';
 import {defaultTaskName,validateTaskName} from '../extension/lib/task-names.js';
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, redact } from '../extension/lib/core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, validateScoringSettings, redact } from '../extension/lib/core.js';
 const config = { ...DEFAULT_CONFIG, maxScore:10, reference:'参考答案', rubric:'观点 4 分，分析 6 分', model:'vision-test', apiKey:'test-key', imageTarget:{}, scoreTargets:[{}], submitTarget:{} };
 const good = { student_answer:'他说："{并非指令}"。', feedback:'观点完整，分析缺一个要点。', scores:[8], confidence:.9, needs_review:false };
 
@@ -244,27 +244,91 @@ test('trial grading does not require a formal quantity and ignores obsolete conf
 
 test('grading changes preserve connection validation and invalidate only the trial',async()=>{
  const connection=await connectionSignature(config),trial=await trialSignature(config);
- for(const patch of [{reference:'新答案'},{rubric:'新评分标准'},{maxScore:6.5},{material:'新材料'},{rounds:2},{imageTarget:{chain:['img']}}]){
+ for(const patch of [{reference:'新答案'},{rubric:'新评分标准'},{maxScore:6.5},{material:'新材料'},{imageTarget:{chain:['img']}}]){
   const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
   await updateValidation(task,{...config,...patch});assert.ok(task.keyTest);assert.equal(task.trial,null);
  }
 });
 test('runtime and UI changes retain both validation results',async()=>{
  const connection=await connectionSignature(config),trial=await trialSignature(config);
- for(const patch of [{limit:200,cardDelay:3,nextTimeout:90},{requestTimeout:180},{modelScope:'network',keyVersion:'new-version'},{ocrModel:'unused-ocr-model',ocrApiKey:'unused-key'},{step:1,rounding:'up'}]){
+ for(const patch of [{limit:200,cardDelay:3,nextTimeout:90},{requestTimeout:180},{modelScope:'network',keyVersion:'new-version'},{step:1,rounding:'up'}]){
   const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
   await updateValidation(task,{...config,...patch});assert.ok(task.keyTest);assert.ok(task.trial);assert.equal(task.status,'ready');
  }
 });
 test('actual connection and active OCR changes invalidate validation including replaced credentials',async()=>{
  const connection=await connectionSignature(config),trial=await trialSignature(config);
- for(const patch of [{apiKey:'replacement-key'},{model:'different-model'},{baseUrl:'https://other.test/v1'},{provider:'custom'},{gradingMode:'ocr'}]){
+ for(const patch of [{apiKey:'replacement-key'},{model:'different-model'},{baseUrl:'https://other.test/v1'},{provider:'custom'}]){
   const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
   await updateValidation(task,{...config,...patch});assert.equal(task.keyTest,null);assert.equal(task.trial,null);
  }
  const ocr={...config,gradingMode:'ocr',ocrApiKey:'one-key'};
  assert.notEqual(await connectionSignature(ocr),await connectionSignature({...ocr,ocrApiKey:'another-key'}));
  assert.equal(await connectionSignature(config),await connectionSignature({...config,baseUrl:config.baseUrl+'/chat/completions/'}));
+});
+
+// 0.15.123 §2.1/§2.2：默认置信度 80%，评分设置不再让试改/连接验证失效。
+test('the default confidence floor is 80% while 0 / 0.5 / 1 keep their old meanings',async()=>{
+ assert.equal(DEFAULT_CONFIG.reviewBelow,.8,'confidence below 80% pauses by default');
+ for(const reviewBelow of [0,.5,1])assert.doesNotThrow(()=>validateScoringSettings({...config,reviewBelow}),`reviewBelow ${reviewBelow}`);
+ for(const reviewBelow of ['0','0.8','1'])assert.doesNotThrow(()=>validateScoringSettings({...config,reviewBelow}),`reviewBelow "${reviewBelow}"`);
+ for(const reviewBelow of [-.1,1.1,1.0001,'x'])assert.throws(()=>validateScoringSettings({...config,reviewBelow}),/置信度/,`reviewBelow ${reviewBelow}`);
+ // 0 turns the check off; the 80% default pauses a 42% paper; 1 only lets a 100% paper through.
+ await withGradeStub([lowResult],async()=>{
+  assert.deepEqual((await grade({...config,reviewBelow:0},gradedImage,new AbortController().signal)).scores,[8]);
+ });
+ await withGradeStub([lowResult],async()=>{
+  await assert.rejects(grade({...config,reviewBelow:DEFAULT_CONFIG.reviewBelow},gradedImage,new AbortController().signal),error=>{
+   assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');assert.equal(error.review.threshold,.8);return true;
+  });
+ });
+ await withGradeStub([{...good,scores:[8],confidence:.99}],async()=>{
+  await assert.rejects(grade({...config,reviewBelow:1},gradedImage,new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
+ });
+ await withGradeStub([{...good,scores:[8],confidence:1}],async()=>{
+  assert.deepEqual((await grade({...config,reviewBelow:1},gradedImage,new AbortController().signal)).scores,[8],'exactly on the floor counts as confident');
+ });
+});
+
+test('grading-settings answers keep a passed trial valid and leave the task status alone',async()=>{
+ const connection=await connectionSignature(config),trial=await trialSignature(config);
+ for(const patch of [{rounds:2},{rounds:3,aggregation:'median'},{aggregation:'mode'},{reflectionEnabled:true},{gradingMode:'ocr'}]){
+  const label=JSON.stringify(patch);
+  assert.equal(await trialSignature({...config,...patch}),trial,`trial signature must ignore ${label}`);
+  const task={status:'ready',keyTest:{signature:connection},trial:{signature:trial}};
+  await updateValidation(task,{...config,...patch});
+  assert.ok(task.keyTest,`keyTest survives ${label}`);assert.ok(task.trial,`trial survives ${label}`);assert.equal(task.status,'ready',`status survives ${label}`);
+ }
+});
+
+test('answers, rubric, full score and all three page targets still invalidate a passed trial',async()=>{
+ const trial=await trialSignature(config);
+ const changed=[
+  {reference:'新参考答案'},{rubric:'新评分标准'},{maxScore:6.5},
+  {imageTarget:{selector:'#answer-image'}},{imageTarget:{kind:'image'}},
+  {scoreTargets:[{selector:'#score-input'}]},{scoreTargets:[{selector:'#score-input'},{selector:'#score-2'}]},
+  {submitTarget:{selector:'#submit-button'}},
+ ];
+ // The empty/placeholder targets from the base config must be distinguishable, so start from concrete ones too.
+ const base={...config,imageTarget:{selector:'#answer-image'},scoreTargets:[{selector:'#score-input'}],submitTarget:{selector:'#submit-button'}};
+ const baseTrial=await trialSignature(base);
+ assert.notEqual(baseTrial,trial);
+ const baseChanged=[{reference:'新参考答案'},{rubric:'新评分标准'},{maxScore:6.5},{imageTarget:{selector:'#other'}},{scoreTargets:[{selector:'#other'}]},{submitTarget:{selector:'#other'}}];
+ for(const patch of baseChanged)assert.notEqual(await trialSignature({...base,...patch}),baseTrial,`trial signature must change with ${JSON.stringify(patch)}`);
+ for(const patch of changed)assert.notEqual(await trialSignature({...config,...patch}),trial,`trial signature must change with ${JSON.stringify(patch)}`);
+});
+
+test('flipping the OCR switch is not a connection change, but the OCR endpoint, model or key is',async()=>{
+ const image={...config,gradingMode:'image'},ocr={...config,gradingMode:'ocr'};
+ assert.equal(await connectionSignature(image),await connectionSignature(ocr),'only the switch changed');
+ assert.equal(await trialSignature(image),await trialSignature(ocr),'the switch does not affect the trial either');
+ const c={...config,gradingMode:'ocr',ocrProvider:'custom',ocrBaseUrl:'https://ocr.test/v1',ocrModel:'ocr-a',ocrApiKey:'ocr-key'};
+ const signature=await connectionSignature(c);
+ assert.equal(await connectionSignature({...c,gradingMode:'image'}),signature,'turning the switch off is not a connection change');
+ assert.notEqual(await connectionSignature({...c,ocrBaseUrl:'https://ocr.test/v2'}),signature,'OCR address');
+ assert.notEqual(await connectionSignature({...c,ocrModel:'ocr-b'}),signature,'OCR model');
+ assert.notEqual(await connectionSignature({...c,ocrApiKey:'other-ocr-key'}),signature,'OCR key');
+ assert.notEqual(await connectionSignature({...c,ocrProvider:'deepseek'}),signature,'OCR provider');
 });
 
 test('extracts the final complete JSON without breaking escaped quotes or braces', () => {

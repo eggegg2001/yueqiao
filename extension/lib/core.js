@@ -22,7 +22,8 @@ export const DEFAULT_CONFIG = {
   gradingMode:'image', reflectionEnabled:false, aggregation:'average',
   // Below this self-reported confidence the paper is handled by reviewPolicy:
   // ask a teacher, keep the answer, or ask the model again. 0 turns the check off.
-  reviewBelow: 0,
+  // The default is a 80% floor: anything less confident waits for a teacher.
+  reviewBelow: 0.8,
   // 'review' pauses for a teacher | 'trust' fills as returned | 'retry' asks again.
   reviewPolicy: 'review',
   // Extra requests when reviewPolicy is 'retry'. 1..5.

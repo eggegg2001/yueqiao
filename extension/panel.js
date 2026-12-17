@@ -7,7 +7,7 @@ import {updateTaskList} from './lib/task-list.js';
 
 const bridge = async message => {
   const response = await chrome.runtime.sendMessage(message);
-  if (!response?.ok) throw new Error(response?.error || '扩展后台未响应');
+  if (!response?.ok) throw Object.assign(new Error(response?.error || '扩展后台未响应'), response?.fieldErrors?{fieldErrors:response.fieldErrors}:{});
   return response.data;
 };
 const app = document.querySelector('#app');
@@ -199,8 +199,8 @@ function field(label, key, value, options = {}) {
   const editor = options.placeholderExamples ? `<span class="rubric-editor">${input}<span class="rubric-placeholders" aria-hidden="true">${options.placeholderExamples.map(example=>`<span class="rubric-example"><span class="rubric-example-title">${esc(example.title)}</span><span>${esc(example.text)}</span></span>`).join('')}</span></span>` : options.unit?`<span class="unit-input">${input}<span class="input-unit" aria-hidden="true">${esc(options.unit)}</span></span>`:input;
   return `<label class="field" for="field-${key}"><span class="field-label ${options.hideLabel || options.area && !options.showLabel ? 'sr-only' : ''}">${label}</span>${editor}${options.hint ? `<span class="hint">${options.hint}</span>` : ''}</label>`;
 }
-function selectField(label,key,value,choices) {
-  return `<label class="field" for="field-${key}"><span class="field-label">${label}</span><select id="field-${key}" data-field="${key}">${choices.map(([v,text])=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
+function selectField(label,key,value,choices,options={}) {
+  return `<label class="field" for="field-${key}"><span class="field-label ${options.hideLabel?'sr-only':''}">${label}</span><select id="field-${key}" data-field="${key}">${choices.map(([v,text])=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
 }
 const brand = provider => `<img class="provider-icon ${['openai','ollama','lmstudio','custom'].includes(provider)?'monochrome':''}" src="icons/${provider==='doubao'?'providers/doubao.png':(PROVIDERS[provider]?.catalog || ['ollama','lmstudio'].includes(provider)?'providers/'+provider:'ui/server')+'.svg'}" width="20" height="20" alt="">`;
 const connectionKey=c=>`${c.provider}:${c.baseUrl}`;
@@ -246,7 +246,7 @@ function modelForm(config,ocr=false,draft=null) {
 // task's AI page; the default settings only decide whether OCR is used.
 function ocrSettings(c) {
   const profiles=state.modelProfiles || [];
-  return `<section class="group-card ocr-settings"><h2 class="grading-title">识别模型</h2><p class="group-description">先识别学生作答，再用文字评分。识别不出或评分改写原文时会停止。</p>${profiles.length&&currentId?`<div class="ocr-profile-list">${profiles.map(p=>button(`${esc(p.model)} · 用于识别`,'use-model-profile','secondary',`data-profile="${esc(p.id)}" data-ocr="true"`)).join('')}</div>`:''}${modelForm(c,true)}</section>`;
+  return `<section class="group-card ocr-settings"><h2 class="grading-title">识别模型</h2><p class="group-description">先识别学生作答，再用文字评分。识别不出或评分改写原文时会停止。</p>${profiles.length&&currentId?`<div class="ocr-profile-list">${profiles.map(p=>button(`${esc(p.model)} · 用于识别`,'use-model-profile','secondary',`data-profile="${esc(p.id)}" data-ocr="true"`)).join('')}</div>`:''}${modelForm(c,true)}<div class="model-test-row ocr-test-row" data-ocr-test></div></section>`;
 }
 // 设置 → 通用设置 edits the defaults a new task starts from, not the open task.
 function settingsDefaultsConfig() {return {...DEFAULT_CONFIG,...state.settings,...edits};}
@@ -268,6 +268,10 @@ function modelPage(task,c) {
 }
 function modelTestRow(task,c) {
   return validConnection(task)?`<span class="connection-badge">${svg('check',14)} 连接成功</span>`:'';
+}
+// 连接测试通过后，识别模型是否也测过取决于任务里记录的回复。
+function ocrConnectionTested(task) {
+  return Boolean(task?.keyTest?.signature && (task.keyTest.replies || []).some(r=>r.role==='识别模型'));
 }
 function validConnection(task) {
   if(!task?.keyTest)return false;
@@ -326,14 +330,21 @@ async function discover(ocr=false,quiet=false) {
 }
 // Trial cannot run before the connection is tested, so open AI settings and mark
 // the step that still has to happen instead of leaving the teacher on a dead end.
-async function openAiForRepair(message){
-  sheet={section:'4'};fieldErrors.clear();render();
-  const scope=document.querySelector('#config-sheet');
-  scope?.querySelector('.ai-model-card,.config-summaries')?.classList.add('needs-attention');
-  fieldErrors.push(['test',message || '请先完成连接测试，成功后继续']);
+async function openAiForRepair(message,role){
+  const ocr=role?role==='ocr':/识别模型/.test(message||'');
+  const text=message || (ocr?'识别模型还没测试连接':'请先完成连接测试，成功后继续');
+  // 已经在第 4 步时留在原页；其余入口（第 5/6 步、任务页）打开 AI 设置。
+  const inline=view==='wizard'&&step===4&&!sheet;
+  if(!inline)sheet={section:'4'};
+  fieldErrors.clear();
+  fieldErrors.set(ocr?'ocrTest':'test',text);
   render();
+  // render() 会重建面板内容，高亮必须在最后一次渲染之后加。
+  const scope=inline?app:document.querySelector('#config-sheet');
+  scope?.querySelector(ocr?'.ocr-settings':'.ai-model-card,.config-summaries')?.classList.add('needs-attention');
   syncFieldErrors({animate:true,locate:true});
-  toast('请先完成连接测试');
+  clearTimeout(sheetSaveTimer);
+  toast(ocr?'请先测试识别模型的连接':'请先完成连接测试');
 }
 // 后台广播「用户切到了某个任务绑定的标签页」。面板停在任务列表时跟过去，
 // 正在编辑别的任务或面板里还有弹窗时不打断。
@@ -543,18 +554,35 @@ function materialFields(c) {
 const reviewBelowChoices=[['0','不检查'],['0.5','低于 50%'],['0.6','低于 60%'],['0.7','低于 70%'],['0.8','低于 80%'],['0.9','低于 90%']];
 function reviewPolicyOf(c){return ['review','trust','retry'].includes(c.reviewPolicy)?c.reviewPolicy:'review';}
 function retryTimesOf(c){const n=Math.round(Number(c.retryTimes)||1);return Math.max(1,Math.min(5,Number.isFinite(n)?n:1));}
+// 旧任务可能存着 75% 这类不在预设里的阈值；照实回显，不能悄悄换成别的档位。
+function reviewBelowValue(c){const n=Number(c.reviewBelow||0);return Number.isFinite(n)?n:0;}
+function reviewBelowChoicesFor(value) {
+  if(reviewBelowChoices.some(([v])=>Number(v)===value))return reviewBelowChoices;
+  return [...reviewBelowChoices,[String(value),`低于 ${Math.round(value*100)}%`]].sort((a,b)=>Number(a[0])-Number(b[0]));
+}
+// Both illustrations are decorative SVG: theme colors come from the panel variables,
+// so they follow light/dark tokens, and the global reduced-motion rule stops them.
+const scoringAnimReflection=`<figure class="scoring-anim scoring-anim-reflection" aria-hidden="true"><svg viewBox="0 0 240 64" preserveAspectRatio="xMinYMid meet" focusable="false"><g class="anim-card-group"><rect class="anim-card" x="6" y="8" width="54" height="48" rx="8"/><path class="anim-ink anim-card-line" d="M16 21h32"/><path class="anim-ink anim-card-line" d="M16 31h34"/><path class="anim-ink anim-card-line" d="M16 41h22"/></g><g class="anim-badge b1"><circle cx="88" cy="32" r="11"/><path class="anim-tick" d="M83 32.5l3.5 3.5 6-7"/></g><g class="anim-badge b2"><circle cx="124" cy="32" r="11"/><path class="anim-tick" d="M119 32.5l3.5 3.5 6-7"/></g><g class="anim-merge"><path d="M100 32h11"/><path d="M136 32h12"/></g><g class="anim-chip"><rect x="152" y="13" width="62" height="38" rx="11"/><text x="183" y="37.5" text-anchor="middle">6 分</text></g></svg></figure>`;
+const scoringAnimOcr=`<figure class="scoring-anim scoring-anim-ocr" aria-hidden="true"><svg viewBox="0 0 240 64" preserveAspectRatio="xMinYMid meet" focusable="false"><g class="anim-photo"><rect class="anim-card" x="6" y="8" width="48" height="48" rx="8"/><circle class="anim-sun" cx="20" cy="21" r="3.5"/><path class="anim-ink anim-photo-line" d="M12 47l12-14 8 9 6-6 10 11"/></g><g class="anim-arrow a1"><path d="M62 32h16"/><path d="M73 27l5 5-5 5"/></g><g class="anim-lines"><rect class="anim-text-line t1" x="92" y="14" width="38" height="4" rx="2"/><rect class="anim-text-line t2" x="92" y="22" width="30" height="4" rx="2"/><rect class="anim-text-line t3" x="92" y="30" width="42" height="4" rx="2"/><rect class="anim-text-line t4" x="92" y="38" width="24" height="4" rx="2"/><rect class="anim-text-line t5" x="92" y="46" width="34" height="4" rx="2"/></g><g class="anim-arrow a2"><path d="M146 32h16"/><path d="M157 27l5 5-5 5"/></g><g class="anim-chip"><rect x="172" y="13" width="62" height="38" rx="11"/><text x="203" y="37.5" text-anchor="middle">6 分</text></g></svg></figure>`;
+function scoringSwitch(topic,title,description,input,animation) {
+  return `<section class="grading-section scoring-toggle" data-topic="${topic}"><div class="scoring-toggle-head"><div class="scoring-toggle-copy"><h3>${title}</h3><p class="scoring-toggle-desc">${description}</p></div><label class="switch">${input}<span class="switch-track" aria-hidden="true"></span></label></div>${animation}</section>`;
+}
 function scoringModeFields(c) {
-  return selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']])+
-    (Number(c.rounds)>1?selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']]):'')+
-    `<label class="check-row"><input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" ${c.reflectionEnabled?'checked':''}><span>反思复评：每轮增加一次核对，以复评结果参与合分。</span></label>`+
-    `<label class="check-row"><input type="checkbox" id="field-ocrMode" data-ocr-mode ${c.gradingMode==='ocr'?'checked':''}><span>先识别文字后请求阅卷：先用识别模型转写学生作答，再按文字评分。关闭时直接看图评分。</span></label>`;
+  return `<section class="grading-section scoring-topic" data-topic="rounds"><h3>每题评分次数</h3><div class="grading-fields">${selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']],{hideLabel:true})}</div></section>`+
+    (Number(c.rounds)>1?`<section class="grading-section scoring-topic" data-topic="aggregation"><h3>多轮合分方式</h3><div class="grading-fields">${selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均']],{hideLabel:true})}</div></section>`:'')+
+    scoringSwitch('reflection','反思复评','每轮增加一次核对，以复评结果参与合分。',`<input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" role="switch" aria-label="反思复评" ${c.reflectionEnabled?'checked':''}>`,scoringAnimReflection)+
+    scoringSwitch('ocr','先识别文字后请求阅卷','先用识别模型转写学生作答，再按文字评分；关闭时直接看图评分。',`<input type="checkbox" id="field-ocrMode" data-ocr-mode role="switch" aria-label="先识别文字后请求阅卷" ${c.gradingMode==='ocr'?'checked':''}>`,scoringAnimOcr);
 }
 function reviewFields(c) {
+  const value=reviewBelowValue(c);
+  const floor=selectField('置信度最低值','reviewBelow',String(value),reviewBelowChoicesFor(value));
+  // 不检查置信度时，如何处理及其全部依赖项都不出现。
+  if(!(value>0))return floor;
   const policy=reviewPolicyOf(c),times=retryTimesOf(c);
   const fallback=['trust','review','zero'].includes(c.retryFallback)?c.retryFallback:'review';
   const aggregation=['review','average','mode'].includes(c.retryAggregation)?c.retryAggregation:'average';
   const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，按下面的方式处理。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
-  return selectField('置信度最低值','reviewBelow',String(Number(c.reviewBelow||0)),reviewBelowChoices)+
+  return floor+
     selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
     (policy==='retry'?selectField('再次尝试几次','retryTimes',times,[[1,'1 次'],[2,'2 次'],[3,'3 次'],[4,'4 次'],[5,'5 次']]):'')+
     (policy==='retry'&&times===1?selectField('如果置信度又很低','retryFallback',fallback,[['trust','直接相信AI'],['review','人工复核'],['zero','直接判0分']]):'')+
@@ -565,10 +593,17 @@ function timingFields(c,withTimeout=false) {
   return field('提交后间隔','cardDelay',c.cardDelay ?? DEFAULT_CONFIG.cardDelay,{type:'number',unit:'秒',attrs:'min="0" max="59" step="any"'})+
     (withTimeout?field('换卷超时时间','nextTimeout',c.nextTimeout ?? DEFAULT_CONFIG.nextTimeout,{type:'number',unit:'秒',attrs:'required min="5" max="1800" step="any"',hint:'提交后超过此时间仍未出现新答卷，任务会暂停。'}):'');
 }
+// 问卷的三页、评分设置 bottomsheet 与默认评分设置都从这里取字段，只有外层容器不同。
+function scoringModeSection(c) {return scoringModeFields(c);}
+function reviewSection(c) {return `<div class="grading-fields">${reviewFields(c)}</div>`;}
+function timingSection(c,withTimeout=true) {return `<div class="grading-fields">${timingFields(c,withTimeout)}</div>`;}
+function scoringBlock(block,title,body) {
+  return `<section class="grading-section scoring-block" data-block="${block}"><h3>${title}</h3>${body}</section>`;
+}
 function scoringControls(c) {
-  return `<div class="scoring-group"><h3>评分方式</h3><div class="grading-fields">${scoringModeFields(c)}</div></div>`+
-    `<div class="scoring-group"><h3>人工复核</h3><div class="grading-fields">${reviewFields(c)}</div></div>`+
-    `<div class="scoring-group"><h3>时间设置</h3><div class="grading-fields">${timingFields(c,true)}</div></div>`;
+  return scoringBlock('scoring','评分方式',scoringModeSection(c))+
+    scoringBlock('review','人工复核',reviewSection(c))+
+    scoringBlock('timing','时间设置',timingSection(c));
 }
 // 评分设置 is its own page: it changes how every paper is graded, not which model is used.
 function scoringSheet(c) {
@@ -579,7 +614,7 @@ function countField(c){
   return field('本次阅卷份数',countKey,c[countKey]??'',{hideLabel:true,type:'number',unit:'份',placeholder:'请输入阅卷份数',attrs:'required min="1" step="1"'});
 }
 function runtimeFields(c) {
-  return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`+advanced('timing','时间设置','',timingFields(c,true));
+  return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`;
 }
 function maxScoreField(c) {
   return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></section>`;
@@ -617,9 +652,9 @@ function wizardBody(task) {
     `<details class="advanced grading-examples" data-detail="examples"><summary><div class="grading-examples-text"><h3>评价示例</h3><span class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</span></div></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details></section>`;
   if (step === 4) return modelPage(task,c);
   if (step === 5) return `${quickEditLinks(task)}<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div>${!task.keyTest?'<div class="callout" role="status">请先测试阅卷 AI 连接。</div>':''}${task.status === 'trial' ? `<div class="phase"><i class="spinner"></i>${phaseText(task.phase,task.imageWait)}</div>` : ''}${task.trial ? `<div class="trial-summary"><strong>${Number(task.trial.result.scores.reduce((sum,score) => sum + score,0).toFixed(8))}<small> / ${c.maxScore} 分</small></strong><span>试改得分</span></div>` : ''}`;
-  if (step === 7) return `<section class="group-card"><div class="grading-fields">${scoringModeFields(c)}</div></section>`;
-  if (step === 8) return `<section class="group-card"><div class="grading-fields">${reviewFields(c)}</div></section>`;
-  if (step === 9) return `<section class="group-card"><div class="grading-fields">${timingFields(c)}</div></section>`;
+  if (step === 7) return `<section class="group-card scoring-card">${scoringModeSection(c)}</section>`;
+  if (step === 8) return `<section class="group-card">${reviewSection(c)}</section>`;
+  if (step === 9) return `<section class="group-card">${timingSection(c,true)}</section>`;
   if (step === 10) return `<section class="group-card"><h2 class="grading-title">这次要阅多少份</h2><p class="group-description">只统计本轮新增提交，试改和之前几轮记录都会保留。</p>${countField(c)}</section>`;
   return `${quickEditLinks(task)}${runtimeFields(c)}`;
 }
@@ -639,8 +674,8 @@ function wizard(task) {
   const questionnaire=questionnaireSteps.includes(step);
   const footer=quickEdit
     ? `<button class="previous" data-action="return-trial" ${running(task)?'disabled':''}>${svg('back',16)} 返回试改</button><div class="step-actions">${button('保存并返回','save-return','next',blocked?'disabled':'')}</div>`
-    : `${step===1||step===7?'':`<button class="previous" data-action="previous" ${running(task)?'disabled':''}>${svg('back',16)} 上一步</button>`}<div class="step-actions">${questionnaire?button('全部跳过','skip-questionnaire','secondary',blocked?'disabled':''):''}${primaryAction(task)}</div>`;
-  const subtitle=step===5?'<p class="page-subtitle">你已完成配置，请先试改一题。</p>':step===7?'<p class="page-subtitle">试改通过了。下面几页用来设置正式阅卷的评分方式，每页一项；不需要的话可以「全部跳过」，按默认值开始。</p>':'';
+    : `${step===1?'':`<button class="previous" data-action="previous" ${running(task)?'disabled':''}>${svg('back',16)} 上一步</button>`}<div class="step-actions">${questionnaire?button('全部跳过','skip-questionnaire','secondary',blocked?'disabled':''):''}${primaryAction(task)}</div>`;
+  const subtitle=step===5?'<p class="page-subtitle">你已完成配置，请先试改一题。</p>':'';
   return `<div class="wizard"><section class="question">${pageHeading(title,task)}${subtitle}${errorBox(task)}<div class="form-fields">${wizardBody(task)}</div><footer class="step-footer">${footer}</footer></section></div>`;
 }
 // The reference answer sits directly under the task name so a teacher can see at
@@ -931,13 +966,16 @@ function validateStep(task, index = step) {
     }
     if (requiresKey(c.provider) && !c.hasKey) errors.push(['apiKey','请填写评分模型 API Key']);
     if (c.gradingMode==='ocr' && requiresKey(c.ocrProvider) && !c.hasOcrKey) errors.push(['ocrApiKey','请填写识别模型 API Key']);
-    if (!validConnection(task)) errors.push(['test','请先测试连接，成功后继续']);
+    if (!validConnection(task)) {
+      const ocrUntested=c.gradingMode==='ocr' && !ocrConnectionTested(task);
+      errors.push([ocrUntested?'ocrTest':'test',ocrUntested?'识别模型还没测试连接，请先测试连接':'请先测试连接，成功后继续']);
+    }
   }
   // A task that already graded papers may be edited and resumed without another
   // trial; the gate only protects the very first run.
   const started=(task.submitted||0)>0 || (task.history||[]).length>0;
   if (index === 5 && !task.trial && !started) errors.push(['trial','请先完成当前配置的试改']);
-  if(index===9)errors.push(...validateTiming(c).filter(([key])=>key==='cardDelay'));
+  if(index===9)errors.push(...validateTiming(c));
   if(index===10){
     const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';
     try{restartCount(countKey==='restartCount'?(c.restartCount??taskNow().restartPlan.count):c.paperCount);}catch(error){errors.push([countKey,error.message]);}
@@ -950,6 +988,7 @@ function errorTarget(key) {
   if(modelEditor)return document.querySelector(`#profile-field-${CSS.escape(key)}-control`) || document.querySelector(`#profile-field-${CSS.escape(key)}`) || document.querySelector('#model-edit-sheet [data-action="save-model-editor"]');
   const scope=sheet?document.querySelector('#config-sheet'):app;
   const timing=scope.querySelector('details[data-detail=timing]');if(['cardDelay','nextTimeout'].includes(key)&&timing)timing.open=true;
+  if(key==='ocrTest')return scope.querySelector('[data-ocr-test]') || scope.querySelector('.ocr-settings');
   return scope.querySelector(`#field-${CSS.escape(key)}-control`) || scope.querySelector(`#field-${CSS.escape(key)}`) || (key==='choose-model'?scope.querySelector('[data-action="configure-model"]'):null) || scope.querySelector(`[data-action="pick"][data-kind="${key}"]`) || scope.querySelector(`[data-action="${key}"]`) || scope.querySelector('.step-actions .next');
 }
 function syncFieldErrors({animate=false,locate=false}={}) {
@@ -1277,18 +1316,34 @@ async function action(name, node) {
     const task=await save();
     for (const index of [1,4,3,5]) {
       try { validateStep(task,index); }
-      catch(error) {step=index;await save(index);render();throw error;}
+      catch(error) {
+        if(index===4 && error.fieldErrors?.some(([key,text])=>key==='ocrTest' || /识别模型/.test(text))){await openAiForRepair(error.message,'ocr');return;}
+        step=index;await save(index);render();throw error;
+      }
     }
     validateStep(task,6);
-    await bridge({ type:'START', id }); view = 'monitor'; launchConfirmed = false; await refresh(true); return;
+    try { await bridge({ type:'START', id }); }
+    catch(error) {
+      if(/识别模型|连接测试/.test(error.message)){await openAiForRepair(error.message,/识别模型/.test(error.message)?'ocr':'scoring');return;}
+      throw error;
+    }
+    view = 'monitor'; launchConfirmed = false; await refresh(true); return;
   }
   if (name === 'resume') {
     const t=state.tasks.find(t=>t.id===id);
     for(const index of [1,4,3,5,6]){
       try{validateStep(t,index);}
-      catch(error){currentId=id;edits={};taskNameDraft=null;view='wizard';step=index;await loadKeys(id);await save(index);render();throw error;}
+      catch(error){
+        if(index===4 && error.fieldErrors?.some(([key,text])=>key==='ocrTest' || /识别模型/.test(text))){currentId=id;edits={};taskNameDraft=null;view='wizard';step=6;await loadKeys(id);render();await openAiForRepair(error.message,'ocr');return;}
+        currentId=id;edits={};taskNameDraft=null;view='wizard';step=index;await loadKeys(id);await save(index);render();throw error;
+      }
     }
-    await bridge({type:'START',id});await refresh(true);return;
+    try{await bridge({type:'START',id});}
+    catch(error){
+      if(/识别模型|连接测试/.test(error.message)){currentId=id;edits={};taskNameDraft=null;view='wizard';step=6;await loadKeys(id);render();await openAiForRepair(error.message,/识别模型/.test(error.message)?'ocr':'scoring');return;}
+      throw error;
+    }
+    await refresh(true);return;
   }
   if(name==='continue-config'){
     const task=state.tasks.find(task=>task.id===id);
@@ -1424,7 +1479,7 @@ document.addEventListener('change', event => {
     if(c.baseUrl && (c.apiKey || c.hasKey || !requiresKey(c.provider)))void discover(ocr,true);
   }
   // 评分设置的联动项改完立刻显示/隐藏后续问题，不用刷新。
-  if(['gradingMode','rounds','reviewPolicy','retryTimes'].includes(key))render();
+  if(['gradingMode','rounds','aggregation','reviewBelow','reviewPolicy','retryTimes'].includes(key))render();
   if(key)scheduleConfigSave();
 });
 const disclosureAnimations=new WeakMap();

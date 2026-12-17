@@ -3,7 +3,7 @@ import { grade, request, listModels, connectWithRetry } from './lib/ai.js';
 import { ocrConfig, resolveModelConfig, requiresKey } from './lib/models.js';
 import {makeModelProfile,publicModelProfile,modelProfilePatch,modelProfileChange,invalidateModelTests,sameModelConnection} from './lib/model-profiles.js';
 import {sourceSummary,consoleValue,targetDetails,previewTrace} from './lib/console.js';
-import {connectionSignature,trialSignature,updateValidation,isLiveConfigUpdate} from './lib/validation.js';
+import {connectionParts,scoringConnectionHolds,ocrConnectionHolds,trialSignature,updateValidation,isLiveConfigUpdate} from './lib/validation.js';
 import { createLimiter,pageCommand } from './lib/async.js';
 import {waitForStableImage,retryPageRead} from './lib/image-wait.js';
 import {appendTraces,readTraces,appendDeveloper,readDeveloper,archiveTask,archivedTask,archivedTasks,purgeArchivedTask,savePaper,savePaperTurn,patchPaperTurn,readPaper,savePaperResult,migrateStoredData,saveRecord,readRecord,hasRecordHash,queryStored,readLog,importTaskHistory,readTraceTail,countGradingTraces,recoverTaskHistory} from './lib/trace-store.js';
@@ -355,8 +355,11 @@ const ready = (async () => {
     if(task.validationVersion!==2){
       // Preserve only results proven valid under the previous version's rules.
       const legacy=await digest(signatureConfig(task.config));
+      // The old digest covered the whole config, so an equal one also holds for the
+      // narrower trial fields. In OCR mode that test had already exercised both models.
+      const parts=await connectionParts(task.config);
       task=await patch(task.id,{validationVersion:2,
-        keyTest:task.keyTest?.signature===legacy?{...task.keyTest,signature:await connectionSignature(task.config)}:null,
+        keyTest:task.keyTest?.signature===legacy?{...task.keyTest,signature:parts.signature,scoringSignature:parts.scoring,ocrSignature:task.config.gradingMode==='ocr'?parts.ocr:null}:null,
         trial:task.trial?.signature===legacy?{...task.trial,signature:await trialSignature(task.config)}:null});
     }
     if(task.trial && !task.trial.submitted)task=await patch(task.id,{trial:null,...(task.status==='ready'?{status:'draft'}:{})});
@@ -576,6 +579,9 @@ async function validateTask(task,signal,{runtime=true}={}) {
 function checkConflict(task) {
   if (runners.has(task.id)) throw new Error('该任务仍在结束上一次操作，请稍后再试');
 }
+// Carry the same field pointers the panel builds locally, so a rejected START can
+// highlight the row that has to be fixed instead of only showing a toast.
+function fieldError(message,fields){return Object.assign(new Error(message),{fieldErrors:fields});}
 async function checkTabConflict(task) {
   const other = (await allTasks()).find(t => t.id !== task.id && t.tabId === task.tabId && activeStatuses.includes(t.status));
   if (other) throw new Error('同一个标签页只能同时运行一个任务');
@@ -638,7 +644,10 @@ async function launch(task, mode) {
       await lock(task.id,async()=>{const fresh=await getTask(task.id);fresh.config={...fresh.config,...profileRefs};await writeTask(fresh);});
       await log(task.id, '模型连接测试成功');
       controller.signal.throwIfAborted();
-      await patch(task.id, { status: 'draft', phase: '', keyTestAttempt: null, keyTest: { signature: await connectionSignature(task.config), at: Date.now(), attempts: scoring.attempts, message: scrubSecrets(scoring.response.text,task.config), replies }, error: '' });
+      const parts=await connectionParts(task.config);
+      // Only record the recognition model when this run actually tested it, otherwise
+      // switching "先识别文字" on would look tested without ever being attempted.
+      await patch(task.id, { status: 'draft', phase: '', keyTestAttempt: null, keyTest: { signature: parts.signature, scoringSignature: parts.scoring, ocrSignature: task.config.gradingMode==='ocr'?parts.ocr:null, at: Date.now(), attempts: scoring.attempts, message: scrubSecrets(scoring.response.text,task.config), replies }, error: '' });
     } else if (mode === 'trial') {
       await validateTask(task,controller.signal,{runtime:false});
       await patch(task.id,{phase:'queued'});
@@ -1196,7 +1205,14 @@ async function handle(message, sender) {
       if(message.type==='TEST_KEY'){for(const c of [task.config,...(task.config.gradingMode==='ocr'?[ocrConfig(task.config)]:[])]){apiUrl(c);if(!c.model.trim())throw new Error('请选择模型');if(requiresKey(c.provider)&&!c.apiKey?.trim())throw new Error('请填写 API Key');}}else validateModelSettings(task.config,true);
       if (message.type !== 'TEST_KEY') {
         validateConfig(task.config,{runtime:message.type==='START'});
-        if (task.keyTest?.signature !== await connectionSignature(task.config)) throw new Error('请先完成当前配置的 Key / 模型连接测试');
+        // Name the model that still needs a test and point the panel at it. The error
+        // never touches keyTest/trial: a missing recognition test must not cost the
+        // teacher the connection test and trial they already passed.
+        const parts=await connectionParts(task.config);
+        if (!scoringConnectionHolds(task.keyTest,parts))
+          throw fieldError('请先完成当前配置的 Key / 模型连接测试',[['test','请先完成连接测试，成功后继续']]);
+        if ((task.config.gradingMode||'image')==='ocr' && !ocrConnectionHolds(task.keyTest,parts))
+          throw fieldError('识别模型还没完成连接测试，请先测试识别模型的连接',[['test','识别模型还没完成连接测试，请先测试识别模型的连接']]);
       }
       // Editing the reference answer mid-run must not throw the run away: the trial
       // gate only applies before a task has produced its first record.
@@ -1257,7 +1273,7 @@ async function handle(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(message?.target==='review-alert')return false;
   if (message.type === 'PAGE_CHANGED') return;
-  handle(message, sender).then(data => respond({ ok: true, data })).catch(error => respond({ ok: false, error: error.message || '操作失败' }));
+  handle(message, sender).then(data => respond({ ok: true, data })).catch(error => respond({ ok: false, error: error.message || '操作失败', ...(error.fieldErrors?{fieldErrors:error.fieldErrors}:{}) }));
   return true;
 });
 function notifyPageChanged() { void chrome.runtime.sendMessage({ type: 'PAGE_CHANGED' }).catch(() => {}); }

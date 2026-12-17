@@ -674,11 +674,77 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .key-information .grading-examples .grading-fields { margin-block-start:0; }
 @media(hover:hover) and (pointer:fine) { .key-information .grading-examples > summary:hover { background:transparent; } }
 
-/* 评分设置 groups: one topic per page in the questionnaire, one block in the sheet. */
-.scoring-group + .scoring-group { margin-block-start:24px; }
-.scoring-group > h3 { margin:0 0 2px; font-size:16px; font-weight:600; line-height:1.5; }
-.scoring-group .grading-fields { margin-block-start:12px; }
-.scoring-group .hint { margin-block-start:14px; }
+/* 0.15.123: scoring settings blocks. Every heading — blocks, topics and the
+   反思复评 / 先识别文字 switches — shares the 参考答案 level. */
+.grading-section h3 { margin:0; font-size:16px; font-weight:600; line-height:1.5; }
+.group-card > .grading-fields:first-child,.group-card > .grading-section:first-child { margin-block-start:0; }
+.scoring-block + .scoring-block { margin-block-start:28px; }
+.scoring-block > .grading-section { margin-block-start:22px; }
+.scoring-block > .grading-section:first-of-type { margin-block-start:0; }
+.scoring-topic .grading-fields { margin-block-start:12px; }
+.grading-fields > .hint { margin-block-start:14px; }
+.scoring-toggle-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.scoring-toggle-copy { min-inline-size:0; }
+.scoring-toggle-desc { margin-block-start:4px; color:var(--muted); font-size:12px; line-height:1.6; }
+.switch { position:relative; flex:none; inline-size:44px; block-size:26px; margin-block-start:1px; cursor:pointer; }
+.switch input { position:absolute; inset:0; z-index:1; inline-size:100%; block-size:100%; margin:0; opacity:0; cursor:pointer; }
+.switch-track { position:absolute; inset:0; border-radius:999px; background:var(--line); transition:background-color 160ms ease; }
+.switch-track::after { content:""; position:absolute; inset-block-start:3px; inset-inline-start:3px; inline-size:20px; block-size:20px; border-radius:50%; background:var(--paper); box-shadow:0 1px 3px rgb(0 0 0 / .25); transition:transform 160ms cubic-bezier(.23,1,.32,1); }
+.switch input:checked + .switch-track { background:var(--accent); }
+.switch input:checked + .switch-track::after { transform:translateX(18px); }
+.switch input:focus-visible + .switch-track { outline:2px solid var(--focus); outline-offset:2px; }
+.ocr-test-row:empty { display:none; }
+.needs-attention { outline:2px solid var(--focus); outline-offset:3px; animation:needs-attention 900ms ease 2; }
+@keyframes needs-attention { 0%,100% { outline-color:var(--focus); } 50% { outline-color:transparent; } }
+
+/* Two decorative illustrations. Colors come only from the panel variables, so
+   they follow whatever light/dark tokens the page defines; reduced motion turns
+   them off through the global rule and leaves the finished still visible. */
+.scoring-anim { display:block; block-size:72px; inline-size:100%; margin:12px 0 0; overflow:hidden; color:var(--ink); animation:scoring-anim-enter 320ms var(--ease-out) both; }
+.scoring-anim svg { display:block; inline-size:100%; block-size:72px; }
+.scoring-anim text { fill:var(--on-accent); font-size:16px; font-weight:600; }
+.scoring-anim .anim-card { fill:var(--paper); stroke:var(--line); stroke-width:1.5; }
+.scoring-anim .anim-ink { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
+.scoring-anim .anim-card-line { stroke:var(--muted); stroke-width:2.5; }
+.scoring-anim .anim-badge circle { fill:var(--paper); stroke:var(--ink); stroke-width:2; }
+.scoring-anim .anim-tick { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
+.scoring-anim .anim-merge path { fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-dasharray:14; stroke-dashoffset:14; }
+.scoring-anim .anim-chip rect { fill:var(--accent); }
+.scoring-anim .anim-chip text { fill:var(--on-accent); }
+.scoring-anim .anim-sun { fill:var(--muted); }
+.scoring-anim .anim-photo-line { stroke-width:2; }
+.scoring-anim .anim-text-line { fill:var(--muted); transform-box:fill-box; transform-origin:left center; }
+.scoring-anim .anim-arrow path { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:26; stroke-dashoffset:26; }
+.scoring-anim .anim-card-group,.scoring-anim .anim-badge,.scoring-anim .anim-chip { transform-box:fill-box; transform-origin:center; }
+@keyframes scoring-anim-enter { from { opacity:0; } to { opacity:1; } }
+.scoring-anim-reflection .anim-card-group { animation:scoring-card-in 2600ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-reflection .anim-badge.b1 { animation:scoring-badge1-in 2600ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-reflection .anim-badge.b2 { animation:scoring-badge2-in 2600ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-reflection .anim-merge path { animation:scoring-draw 2600ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-reflection .anim-chip { animation:scoring-chip-in 2600ms cubic-bezier(.23,1,.32,1) both; }
+@keyframes scoring-card-in { 0% { opacity:0; transform:translateX(-8px); } 14%,100% { opacity:1; transform:translateX(0); } }
+@keyframes scoring-badge1-in { 0%,18% { opacity:0; transform:scale(.4); } 32% { opacity:1; transform:scale(1.1); } 38%,100% { opacity:1; transform:scale(1); } }
+@keyframes scoring-badge2-in { 0%,38% { opacity:0; transform:scale(.4); } 52% { opacity:1; transform:scale(1.1); } 58%,100% { opacity:1; transform:scale(1); } }
+@keyframes scoring-draw { 0%,56% { stroke-dashoffset:14; opacity:0; } 58% { opacity:1; } 72%,100% { stroke-dashoffset:0; opacity:1; } }
+@keyframes scoring-chip-in { 0%,70% { opacity:0; transform:scale(.6); } 85% { opacity:1; transform:scale(1.06); } 91%,100% { opacity:1; transform:scale(1); } }
+.scoring-anim-ocr .anim-photo { animation:scoring-photo-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-arrow.a1 { animation:scoring-arrow1-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-arrow.a2 { animation:scoring-arrow2-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-chip { animation:scoring-ocr-chip-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-text-line.t1 { animation:scoring-line1-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-text-line.t2 { animation:scoring-line2-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-text-line.t3 { animation:scoring-line3-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-text-line.t4 { animation:scoring-line4-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+.scoring-anim-ocr .anim-text-line.t5 { animation:scoring-line5-in 2800ms cubic-bezier(.23,1,.32,1) both; }
+@keyframes scoring-photo-in { 0% { opacity:0; transform:translateX(-8px); } 10%,100% { opacity:1; transform:translateX(0); } }
+@keyframes scoring-arrow1-in { 0%,8% { stroke-dashoffset:26; opacity:0; } 10% { opacity:1; } 20%,100% { stroke-dashoffset:0; opacity:1; } }
+@keyframes scoring-arrow2-in { 0%,48% { stroke-dashoffset:26; opacity:0; } 50% { opacity:1; } 60%,100% { stroke-dashoffset:0; opacity:1; } }
+@keyframes scoring-ocr-chip-in { 0%,62% { opacity:0; transform:scale(.6); } 76% { opacity:1; transform:scale(1.06); } 82%,100% { opacity:1; transform:scale(1); } }
+@keyframes scoring-line1-in { 0%,14% { transform:scaleX(0); } 26%,100% { transform:scaleX(1); } }
+@keyframes scoring-line2-in { 0%,20% { transform:scaleX(0); } 32%,100% { transform:scaleX(1); } }
+@keyframes scoring-line3-in { 0%,26% { transform:scaleX(0); } 38%,100% { transform:scaleX(1); } }
+@keyframes scoring-line4-in { 0%,32% { transform:scaleX(0); } 44%,100% { transform:scaleX(1); } }
+@keyframes scoring-line5-in { 0%,38% { transform:scaleX(0); } 50%,100% { transform:scaleX(1); } }
 
 /* Reference answer under the task name: always visible, collapses when long. */
 .reference-card { margin-block:14px 0; padding:12px 14px; border:.5px solid var(--line); border-radius:12px; background:var(--paper); }

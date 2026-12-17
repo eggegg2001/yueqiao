@@ -14,17 +14,44 @@ function connection(config){
   return {provider:c.provider,endpoint,model:String(c.model||'').trim(),apiKey:String(c.apiKey||'').trim()};
 }
 // Hash credentials as part of identity, without persisting them in validation records.
-export async function connectionSignature(config){
+// Scoring and recognition are two separate connections, so their signatures stay
+// apart: the panel has to name the model that still needs a test, and switching
+// "先识别文字后请求阅卷" on or off is not itself a change of any connection.
+export async function connectionParts(config){
   const c={...DEFAULT_CONFIG,...config};
-  return digest(stable({scoring:connection(c),ocr:c.gradingMode==='ocr'?connection(ocrConfig(c)):null}));
+  const scoring=await digest(stable(connection(c))),ocr=await digest(stable(connection(ocrConfig(c))));
+  return {scoring,ocr,signature:await digest(stable({scoring,ocr}))};
 }
+export async function connectionSignature(config){
+  return (await connectionParts(config)).signature;
+}
+// Only what decides whether this question is graded right: the question material,
+// the answer key, the criteria, the full score and the three page targets. Rounds,
+// aggregation, reflection and OCR mode are scoring preferences — the questionnaire
+// edits them on its first page, so they must never discard a finished trial.
+const trialFields=['material','reference','rubric','maxScore','subject','grade','questionType','examples','otherRequirements','imageTarget','scoreTargets','submitTarget'];
 export async function trialSignature(config){
   const c={...DEFAULT_CONFIG,...config};
-  const fields=['material','reference','rubric','maxScore','subject','grade','questionType','examples','otherRequirements','rounds','aggregation','reflectionEnabled','gradingMode','imageTarget','scoreTargets','submitTarget'];
-  return digest(stable({connection:await connectionSignature(c),grading:Object.fromEntries(fields.map(key=>[key,c[key]]))}));
+  return digest(stable({connection:await connectionSignature(c),grading:Object.fromEntries(trialFields.map(key=>[key,c[key]]))}));
+}
+// A key test is still good for the scoring model when the half it recorded matches
+// the current connection. Older records only carry the combined digest, so compare
+// that whole digest for them.
+export function scoringConnectionHolds(tested,parts){
+  return Boolean(tested) && (tested.scoringSignature===undefined ? tested.signature===parts.signature : tested.scoringSignature===parts.scoring);
+}
+// The recognition model counts as tested only when the test run actually reached it.
+export function ocrConnectionHolds(tested,parts){
+  return Boolean(tested?.ocrSignature) && tested.ocrSignature===parts.ocr;
 }
 export async function updateValidation(task,config){
-  const connection=await connectionSignature(config),trial=await trialSignature(config);
-  if(task.keyTest && task.keyTest.signature!==connection)task.keyTest=null;
+  const parts=await connectionParts(config),trial=await trialSignature(config),tested=task.keyTest;
+  // A key test covers the scoring model and, when it ran in OCR mode, the recognition
+  // model too. Retire only the half that really changed; the other half was tested
+  // and still holds, so a scoring-only edit leaves the whole test alone.
+  if(tested){
+    if(!scoringConnectionHolds(tested,parts))task.keyTest=null;
+    else if(tested.ocrSignature && tested.ocrSignature!==parts.ocr)task.keyTest={...tested,ocrSignature:null,signature:parts.signature};
+  }
   if(task.trial && task.trial.signature!==trial){task.trial=null;if(!['running','completed'].includes(task.status))task.status='draft';}
 }
