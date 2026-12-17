@@ -706,6 +706,8 @@ function monitor(task) {
 function renderSheet(){
   const dialog=document.querySelector('#config-sheet');
   if(!sheet){if(dialog.open)dialog.close();return;}
+  const focused=dialog.contains(document.activeElement)?document.activeElement:null;
+  const focus=focused?.matches('input,textarea,select')?{id:focused.id,start:focused.selectionStart,end:focused.selectionEnd}:null;
   const names={'3':'评分标准','4':view==='monitor'?'修改AI':'连接AI','1':'连接阅卷平台',runtime:'运行设置',scoring:'评分设置'};
   document.querySelector('#sheet-title').textContent=names[sheet.section];
   document.querySelector('#sheet-page-action').innerHTML=pageOpenButton(taskNow());
@@ -714,6 +716,7 @@ function renderSheet(){
   const confirm=dialog.querySelector('.sheet-footer .button'),needsTest=sheet.section==='4'&&!validConnection(taskNow());
   confirm.dataset.action=needsTest?'test':'sheet-confirm';confirm.textContent=needsTest?'测试连接':'确认';confirm.disabled=!canEditSection(taskNow(),sheet.section);
   if(!dialog.open)dialog.showModal();
+  if(focus){const node=document.getElementById(focus.id);if(node&&dialog.contains(node)){node.focus({preventScroll:true});if(focus.start!==null&&(node.tagName==='TEXTAREA'||['text','password','url','search','tel'].includes(node.type)))try{node.setSelectionRange(focus.start,focus.end);}catch{}}}
 }
 function renderModelEditor(){
   const dialog=document.querySelector('#model-edit-sheet');
@@ -923,7 +926,11 @@ async function refresh(force = false) {
     if(view==='settings'&&settingsTab==='general')try{reviewSound=(await chrome.storage.local.get('reviewSound')).reviewSound!==false;}catch{}
     updateTestDialog();
     if (view === 'wizard' && taskNow()?.status === 'running') view = 'monitor';
-    if (force || view==='monitor' || (view==='wizard' && step===5) || !document.activeElement?.matches('input,textarea,select')) render();
+    // Never rebuild the page or the open sheet while the user is composing with
+    // an IME or typing in a dialog: replacing the field cancels the composition
+    // and drops focus, which made Chinese input look like Enter was pressed.
+    const active=document.activeElement,editingDialog=active?.matches('input,textarea,select')&&active.closest('dialog[open]');
+    if(!composing&&!editingDialog&&(force || view==='monitor' || (view==='wizard' && step===5) || !active?.matches('input,textarea,select'))) render();
   } catch (error) { toast(error.message); } finally {
     refreshing = false;
     if (refreshAgain) { const forceNext = forceRefreshAgain; refreshAgain = forceRefreshAgain = false; void refresh(forceNext); }
@@ -1407,6 +1414,14 @@ new ResizeObserver(entries=>{
   if(width===layoutWidth)return;layoutWidth=width;
   for(const area of app.querySelectorAll('textarea[data-autosize]'))autosize(area);
 }).observe(app);
+let composing=false;
+document.addEventListener('compositionstart',()=>{composing=true;},true);
+document.addEventListener('compositionend',event=>{
+  composing=false;
+  // The browser may skip the final input event after composition; sync the field once.
+  const target=event.target;
+  if(target?.dataset?.field&&!target.matches('[data-task-name]'))target.dispatchEvent(new Event('input',{bubbles:true}));
+},true);
 document.addEventListener('input', event => {
   if(event.target.matches('[data-task-name]')){
     if(nameEdit&&!nameEdit.saving){nameEdit.value=event.target.value;nameEdit.error='';event.target.removeAttribute('aria-invalid');const error=event.target.parentElement.querySelector('.field-alert');error.hidden=true;}
@@ -1423,6 +1438,7 @@ document.addEventListener('input', event => {
   // 先识别文字后请求阅卷 is a switch over the stored 'image' / 'ocr' values.
   if(event.target.matches('[data-ocr-mode]')){edits.gradingMode=event.target.checked?'ocr':'image';scheduleConfigSave();return;}
   const key = event.target.dataset.field;
+  if(event.isComposing){if(event.target.matches('textarea[data-autosize]'))autosize(event.target);return;}
   if(key)clearFieldError(key);
   if(event.target.id==='launch-confirm')clearFieldError('launch-confirm');
   if(event.target.matches('textarea[data-autosize]'))autosize(event.target);

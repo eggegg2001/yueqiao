@@ -1,6 +1,6 @@
 {
-  "name": "yueqiao",
-  "version": "0.15.120",
+  "name": "yue-ai-chrome",
+  "version": "0.15.133",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,5 +10,5 @@
     "verify": "node dev/verify-extension.mjs",
     "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File dev/pack.ps1"
   },
-  "license": "PolyForm-Noncommercial-1.0.0"
+  "license": "MIT"
 }
