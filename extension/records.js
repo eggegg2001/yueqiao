@@ -104,7 +104,7 @@ function render(){
   $('#page-number').textContent=`${page+1} / ${pages}`;$('#previous').disabled=page===0;$('#next').disabled=page>=pages-1;
   for(const button of document.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button.dataset.view===view));
 }
-const aggregationNames={average:'平均分',median:'中位数',min:'最低分',max:'最高分',mode:'众数（无唯一众数时取平均）',confidence:'取置信度最高的一轮',review:'分差过大人工复核，否则取平均'};
+const aggregationNames={average:'平均分',median:'中位数',min:'最低分',max:'最高分',mode:'众数（无唯一众数时取平均）',modeReview:'取众数（没有众数就复核）',confidence:'取置信度最高的一轮',review:'分差过大人工复核，否则取平均'};
 function roundsSection(record){
   const rounds=Array.isArray(record.result?.rounds)?record.result.rounds:[];
   if(rounds.length<2)return '';

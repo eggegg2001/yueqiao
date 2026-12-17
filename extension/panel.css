@@ -675,7 +675,7 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 @media(hover:hover) and (pointer:fine) { .key-information .grading-examples > summary:hover { background:transparent; } }
 
 /* 0.15.123: scoring settings blocks. Every heading — blocks, topics and the
-
+   先识别文字 switch — shares the 参考答案 level. */
 .grading-section h3 { margin:0; font-size:16px; font-weight:600; line-height:1.5; }
 .group-card > .grading-fields:first-child,.group-card > .grading-section:first-child { margin-block-start:0; }
 .scoring-block + .scoring-block { margin-block-start:28px; }
@@ -688,8 +688,8 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .scoring-toggle-desc { margin-block-start:4px; color:var(--muted); font-size:12px; line-height:1.6; }
 .switch { position:relative; flex:none; inline-size:44px; block-size:26px; margin-block-start:1px; cursor:pointer; }
 .switch input { position:absolute; inset:0; z-index:1; inline-size:100%; block-size:100%; margin:0; opacity:0; cursor:pointer; }
-.switch-track { position:absolute; inset:0; border-radius:999px; background:var(--line); transition:background-color 160ms ease; }
-.switch-track::after { content:""; position:absolute; inset-block-start:3px; inset-inline-start:3px; inline-size:20px; block-size:20px; border-radius:50%; background:var(--paper); box-shadow:0 1px 3px rgb(0 0 0 / .25); transition:transform 160ms cubic-bezier(.23,1,.32,1); }
+.switch-track { position:absolute; inset:0; border-radius:999px; background:var(--line); transition:background-color 220ms ease; }
+.switch-track::after { content:""; position:absolute; inset-block-start:2px; inset-inline-start:2px; inline-size:22px; block-size:22px; border-radius:50%; background:#fff; box-shadow:0 2px 4px rgb(0 0 0 / .2),0 0 1px rgb(0 0 0 / .12); transition:transform 220ms cubic-bezier(.32,.72,0,1); }
 .switch input:checked + .switch-track { background:var(--accent); }
 .switch input:checked + .switch-track::after { transform:translateX(18px); }
 .switch input:focus-visible + .switch-track { outline:2px solid var(--focus); outline-offset:2px; }

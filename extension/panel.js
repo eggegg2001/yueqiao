@@ -560,17 +560,18 @@ function reviewFields(c) {
   // 不检查置信度时，如何处理及其全部依赖项都不出现。
   if(!(value>0))return floor;
   const policy=reviewPolicyOf(c),times=retryTimesOf(c);
-  const aggregation=['review','average','mode','confidence'].includes(c.retryAggregation)?c.retryAggregation:'mode';
+  const aggregation=['review','average','mode','modeReview','confidence'].includes(c.retryAggregation)?c.retryAggregation:'mode';
   const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，第 1 次和这 ${times} 次一起按下面的方式合分。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
   return floor+
     selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
     (policy==='retry'?selectField('再请求几次评分','retryTimes',times,[[1,'1 次（共 2 次）'],[2,'2 次（共 3 次）'],[3,'3 次（共 4 次）'],[4,'4 次（共 5 次）'],[5,'5 次（共 6 次）']]):'')+
-    (policy==='retry'?selectField('多轮合分方式','retryAggregation',aggregation,[['review','分差过大（大于满分的 50%）人工复核，否则取平均'],['average','取平均'],['mode','取众数（无众数取平均）'],['confidence','取置信度最高的一轮']]):'')+
+    (policy==='retry'?selectField('多轮合分方式','retryAggregation',aggregation,[['review','分差过大（大于满分的 50%）人工复核，否则取平均'],['average','取平均'],['mode','取众数（无众数取平均）'],['modeReview','取众数（没有众数就复核）'],['confidence','取置信度最高的一轮']]):'')+
     `<p class="hint">${hint}</p>`;
 }
 function timingFields(c,withTimeout=false) {
   return field('提交后间隔','cardDelay',c.cardDelay ?? DEFAULT_CONFIG.cardDelay,{type:'number',unit:'秒',attrs:'min="0" max="59" step="any"'})+
-    (withTimeout?field('换卷超时时间','nextTimeout',c.nextTimeout ?? DEFAULT_CONFIG.nextTimeout,{type:'number',unit:'秒',attrs:'required min="5" max="1800" step="any"',hint:'提交后超过此时间仍未出现新答卷，任务会暂停。'}):'');
+    (withTimeout?field('换卷超时时间','nextTimeout',c.nextTimeout ?? DEFAULT_CONFIG.nextTimeout,{type:'number',unit:'秒',attrs:'required min="5" max="1800" step="any"',hint:'提交后超过此时间仍未出现新答卷，任务会暂停。'}):'')+
+    field('单次请求超时','requestTimeout',c.requestTimeout ?? DEFAULT_CONFIG.requestTimeout,{type:'number',unit:'秒',attrs:'required min="10" max="240" step="any"',hint:'单次 AI 请求超过此时间仍未返回，任务会暂停。'});
 }
 // 问卷的三页、评分设置 bottomsheet 与默认评分设置都从这里取字段，只有外层容器不同。
 function scoringModeSection(c) {return scoringModeFields(c);}
@@ -756,7 +757,7 @@ function scheduleConfigSave(){
 function validateTiming(c){
   const errors=[];
   // 0 is the intended default: some platforms need no pause after submitting.
-  for(const [key,min,max,label] of [['cardDelay',0,59,'提交后间隔'],['nextTimeout',5,1800,'换卷超时']]){
+  for(const [key,min,max,label] of [['cardDelay',0,59,'提交后间隔'],['nextTimeout',5,1800,'换卷超时'],['requestTimeout',10,240,'单次请求超时']]){
     if(c[key]===''||!Number.isFinite(Number(c[key]))||Number(c[key])<min||Number(c[key])>max)errors.push([key,`请填写${label}（${min}～${max}）`]);
   }
   return errors;

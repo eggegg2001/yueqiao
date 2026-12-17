@@ -278,12 +278,14 @@ test('the default confidence floor is 80% while 0 / 0.5 / 1 keep their old meani
   assert.deepEqual((await grade({...config,reviewBelow:0},gradedImage,new AbortController().signal)).scores,[8]);
  });
  await withGradeStub([lowResult],async()=>{
-  await assert.rejects(grade({...config,reviewBelow:DEFAULT_CONFIG.reviewBelow},gradedImage,new AbortController().signal),error=>{
+  await assert.rejects(grade({...config,reviewBelow:DEFAULT_CONFIG.reviewBelow,reviewPolicy:'review'},gradedImage,new AbortController().signal),error=>{
    assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');assert.equal(error.review.threshold,.8);return true;
   });
+  // 默认「再次尝试」会重试并填分，不因置信度低暂停。
+  assert.deepEqual((await grade({...config,reviewBelow:DEFAULT_CONFIG.reviewBelow},gradedImage,new AbortController().signal)).scores,[8]);
  });
  await withGradeStub([{...good,scores:[8],confidence:.99}],async()=>{
-  await assert.rejects(grade({...config,reviewBelow:1},gradedImage,new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
+  await assert.rejects(grade({...config,reviewBelow:1,reviewPolicy:'review'},gradedImage,new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
  });
  await withGradeStub([{...good,scores:[8],confidence:1}],async()=>{
   assert.deepEqual((await grade({...config,reviewBelow:1},gradedImage,new AbortController().signal)).scores,[8],'exactly on the floor counts as confident');
@@ -381,13 +383,15 @@ test('the confidence floor pauses before filling and is validated', async () => 
     // 0 means "off": the paper is filled as before.
     assert.equal((await grade({...config,reviewBelow:0},image,signal())).scores[0],8);
     assert.equal((await grade({...config,reviewBelow:.4},image,signal())).scores[0],8);
-    await assert.rejects(grade({...config,reviewBelow:.8},image,signal()),error=>{
+    await assert.rejects(grade({...config,reviewBelow:.8,reviewPolicy:'review'},image,signal()),error=>{
       assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
       assert.deepEqual(error.review.scores,[8]);
       assert.equal(error.review.confidence,.42);
       assert.match(error.review.reason,/42%.*80%/);
       return true;
     });
+    // 默认设置（再次尝试、取众数）重试后仍低于阈值也直接填分，不再暂停复核。
+    assert.equal((await grade({...config,reviewBelow:.8},image,signal())).scores[0],8);
     assert.throws(()=>validateConfig({...config,reviewBelow:1.4}),/置信度/);
   } finally { globalThis.fetch=original; }
 });
@@ -426,7 +430,7 @@ test('cardDelay accepts zero through fifty-nine and the new review fields reject
   assert.equal(DEFAULT_CONFIG.retryAggregation,'mode');
   for(const reviewPolicy of ['review','trust','retry'])assert.doesNotThrow(()=>validateConfig({...config,reviewPolicy}));
   assert.doesNotThrow(()=>validateConfig({...config,retryFallback:'trust',reflectionEnabled:true}),'old saved tasks carrying removed keys still validate');
-  for(const retryAggregation of ['review','average','mode','confidence'])assert.doesNotThrow(()=>validateConfig({...config,retryAggregation}));
+  for(const retryAggregation of ['review','average','mode','modeReview','confidence'])assert.doesNotThrow(()=>validateConfig({...config,retryAggregation}));
   for(const reviewPolicy of ['',null,'auto','RETRY','yes'])assert.throws(()=>validateConfig({...config,reviewPolicy}),`reviewPolicy ${reviewPolicy}`);
   for(const retryAggregation of ['',null,'median','mean','review '])assert.throws(()=>validateConfig({...config,retryAggregation}),`retryAggregation ${retryAggregation}`);
   // 旧任务没有这些字段时按默认值放行。
@@ -438,7 +442,9 @@ test('cardDelay accepts zero through fifty-nine and the new review fields reject
 test('retryTimes is rounded and clamped to one through five extra requests', async () => {
   for(const [retryTimes,retries] of [[0,1],[-4,1],[9,5],['3',3],[2.4,2],[2.6,3]]){
     await withGradeStub([lowResult],async stub=>{
-      await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes},gradedImage,new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
+      const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes},gradedImage,new AbortController().signal);
+      assert.deepEqual(result.scores,[8],`retryTimes ${retryTimes} still fills the aggregated score`);
+      assert.equal(result.confidence,.42);
       assert.equal(stub.calls.length,1+retries,`retryTimes ${retryTimes}`);
     });
   }
@@ -479,16 +485,35 @@ test('one retry above the floor is combined with the first answer and continues 
   });
 });
 
-test('retries that stay below the floor always pause for manual review', async () => {
+test('retries that stay below the floor fill the aggregated score instead of pausing for review', async () => {
   await withGradeStub([lowResult,{...lowResult,scores:[5],confidence:.3}],async stub=>{
-    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:1},gradedImage,new AbortController().signal),error=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[6.5],'no unique mode falls back to the average');
+    assert.ok(Math.abs(result.confidence-.36)<1e-9);
+    assert.equal(stub.calls.length,2);
+  });
+  // 默认设置：再次尝试 2 次、取众数（无众数取平均）。即使三轮置信度都很低也不复核。
+  await withGradeStub([.3,.2,.1].map(confidence=>({...good,scores:[7],confidence,student_answer:'同一份作答'})),async stub=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'mode'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[7]);
+    assert.equal(stub.calls.length,3);
+  });
+});
+
+test('modeReview takes the unique mode and pauses only when a score box has no unique mode', async () => {
+  await withGradeStub([8,6,6].map((score,index)=>({...good,scores:[score],confidence:index?0.85:0.75,student_answer:'同一份作答'})),async()=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'modeReview'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[6]);
+    assert.equal(result.aggregation,'modeReview');
+  });
+  await withGradeStub([8,6,7].map((score,index)=>({...good,scores:[score],confidence:index?0.85:0.75,student_answer:'同一份作答'})),async stub=>{
+    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'modeReview'},gradedImage,new AbortController().signal),error=>{
       assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
-      assert.match(error.review.reason,/已尝试 2 次仍然偏低/);
-      assert.deepEqual(error.review.scores,[6.5],'the averaged scores are kept for the teacher to check');
-      assert.ok(Math.abs(error.review.confidence-.36)<1e-9);
+      assert.match(error.review.reason,/没有唯一众数/);
+      assert.equal(error.review.rounds.length,3,'every round is kept for the teacher');
       return true;
     });
-    assert.equal(stub.calls.length,2);
+    assert.equal(stub.calls.length,3);
   });
 });
 

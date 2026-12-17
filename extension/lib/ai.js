@@ -124,23 +124,37 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   // 不做一致性校验；记录里取第一轮的文字，各轮原文保留在 rounds 里。
   const aggregation=config.retryAggregation||'mode';
   const totalOf=result=>result.scores.reduce((sum,value)=>sum+value,0);
+  const rounds=combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}));
+  const retryDetail=reason=>({reason,scores:combined.at(-1).scores,confidence:final.confidence,student_answer:answer,
+    feedback:combined.map(item=>item.feedback).join('\n\n'),threshold:floor,attempts:combined.length,rounds});
   if(aggregation==='review'){
     const totals=combined.map(totalOf);
     const highest=Math.max(...totals),lowest=Math.min(...totals),span=Number(config.maxScore||0)*.5;
     if(highest-lowest>span+1e-8){
       const round2=value=>Number(Number(value).toFixed(2));
       const reason=`多轮评分分差过大：最高 ${round2(highest)} 分、最低 ${round2(lowest)} 分，超过满分的 50%（${round2(span)} 分），未填分。`;
-      throw new ManualReviewError(reason,{reason,scores:combined.at(-1).scores,confidence:final.confidence,student_answer:answer,
-        feedback:combined.map(item=>item.feedback).join('\n\n'),threshold:floor,attempts:combined.length,
-        rounds:combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}))});
+      throw new ManualReviewError(reason,retryDetail(reason));
+    }
+  }
+  if(aggregation==='modeReview'){
+    // 每个分数框都要有唯一众数；任何一框并列都不猜，交给老师。
+    const tied=combined[0].scores.some((_,index)=>{
+      const counts=new Map();
+      for(const item of combined)counts.set(item.scores[index],(counts.get(item.scores[index])||0)+1);
+      const most=Math.max(...counts.values());
+      return [...counts.values()].filter(count=>count===most).length!==1;
+    });
+    if(tied){
+      const reason=`多轮评分没有唯一众数，已尝试 ${combined.length} 次，未填分。`;
+      throw new ManualReviewError(reason,retryDetail(reason));
     }
   }
   // 'review' already checked the spread; when it passes, average like before.
-  const result=withText(aggregateResults(combined,{...config,aggregation:aggregation==='review'?'average':aggregation}));
-  if(!(result.confidence<floor)) return result;
-  // Every attempt was still below the floor: leave the paper for a teacher.
-  const reason=`模型自报置信度 ${percent(result.confidence)}，低于你设定的 ${percent(floor)}，已尝试 ${combined.length} 次仍然偏低，未填分。`;
-  throw new ManualReviewError(reason,lowDetail(result,reason));
+  // 'modeReview' only gets here when every box has a unique mode, so it uses mode.
+  const effective=aggregation==='review'?'average':aggregation==='modeReview'?'mode':aggregation;
+  const result=withText(aggregateResults(combined,{...config,aggregation:effective}));
+  // 再次尝试的合分结果就是最终结果；重试后置信度仍然偏低不再单独转人工复核。
+  return aggregation==='modeReview'?{...result,aggregation:'modeReview'}:result;
 }
 
 export async function listModels(config,signal=new AbortController().signal) {
