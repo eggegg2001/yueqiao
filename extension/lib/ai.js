@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts, textSimilarity } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -127,19 +127,10 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
     combined.push(await scoreOnce());
   }
   const answer=combined[0].student_answer;
-  // In picture mode every attempt re-reads the image, so the transcript can drift
-  // by a word or two. That is not a reason to throw away scores: only genuinely
-  // different readings go to a teacher, with every reading kept on the record.
-  const sameReading=combined.every(result=>sameStudentAnswer(result.student_answer,answer));
+  // 多轮合分只看每轮的分数和置信度。同一张图片多识别几次，文字略有出入是正常的，
+  // 不做一致性校验；记录里取第一轮的文字，各轮原文保留在 rounds 里。
   const aggregation=config.retryAggregation||'mode';
   const totalOf=result=>result.scores.reduce((sum,value)=>sum+value,0);
-  if(!sameReading){
-    const round2=value=>Number(Number(value).toFixed(2));
-    const reason=`多轮评分时模型认出的学生作答不一致（各轮得分：${combined.map(item=>round2(totalOf(item))).join(' / ')}），未填分，请对照答题图片核对。`;
-    throw new ManualReviewError(reason,{reason,scores:combined[0].scores,confidence:combined[0].confidence,student_answer:answer,
-      feedback:combined.map((item,index)=>`第 ${index+1} 轮：${item.feedback}\n（该轮识别：${item.student_answer||'空白'}）`).join('\n\n'),
-      threshold:floor,attempts:combined.length,rounds:combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}))});
-  }
   if(aggregation==='review'){
     const totals=combined.map(totalOf);
     const highest=Math.max(...totals),lowest=Math.min(...totals),span=Number(config.maxScore||0)*.5;
@@ -161,14 +152,6 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
     feedback:`置信度持续偏低，按你的设置尝试 ${combined.length} 次后直接判 0 分。\n\n${result.feedback}`,fallback:'zero'});
   const reason=`模型自报置信度 ${percent(result.confidence)}，低于你设定的 ${percent(floor)}，已尝试 ${combined.length} 次仍然偏低，未填分。`;
   throw new ManualReviewError(reason,lowDetail(result,reason));
-}
-// 两次识别只要字面一致或高度相似就算同一份作答；空格和标点的差异忽略。
-function sameStudentAnswer(a,b){
-  const norm=value=>String(value??'').replace(/[\s，。、；：！？,.!?;:'"“”‘’()（）]/g,'');
-  const left=norm(a),right=norm(b);
-  if(left===right)return true;
-  if(!left||!right)return false;
-  return textSimilarity(left,right)>=0.85;
 }
 
 export async function listModels(config,signal=new AbortController().signal) {

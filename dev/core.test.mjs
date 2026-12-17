@@ -547,23 +547,18 @@ test('review aggregation pauses only when the totals spread beyond half the maxi
   });
 });
 
-test('retries that read clearly different student answers pause for a teacher instead of silently picking one', async () => {
-  const rows=['甲','乙','甲'].map(answer=>({...good,scores:[8],confidence:.3,student_answer:answer}));
+test('multi-round retries aggregate by scores and confidence only, whatever student text each round produced', async () => {
+  // 同一张图多识别几次，学生作答的文字有出入是正常的，不参与合分也不触发复核。
+  const rows=[['甲',8,.5],['乙',6,.7],['丙',6,.9]].map(([answer,score,confidence])=>({...good,scores:[score],confidence,student_answer:answer}));
   await withGradeStub(rows,async()=>{
-    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'average'},gradedImage,new AbortController().signal),error=>{
-      assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
-      assert.match(error.review.reason,/不一致/);
-      assert.equal(error.review.rounds.length,3);
-      return true;
-    });
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'mode',retryFallback:'trust'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[6]);
+    assert.equal(result.student_answer,'甲','the first round keeps the recorded answer');
   });
-});
-
-test('retries that differ only by whitespace or punctuation still count as the same answer', async () => {
-  const rows=['13千米。','13 千米','13千米'].map(answer=>({...good,scores:[8],confidence:.9,student_answer:answer}));
-  await withGradeStub(rows,async()=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'mode'},gradedImage,new AbortController().signal);
-    assert.deepEqual(result.scores,[8]);
+  await withGradeStub([['甲',8,.5],['乙',4,.9],['丙',9,.6]].map(([answer,score,confidence])=>({...good,scores:[score],confidence,student_answer:answer})),async()=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'confidence'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[4],'confidence aggregation picks the most confident round');
+    assert.equal(result.confidenceRound,2);
   });
 });
 

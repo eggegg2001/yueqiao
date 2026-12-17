@@ -677,7 +677,7 @@ async function launch(task, mode) {
         result = await gradeWithConversation(task,image,controller.signal,'trial');
       }catch(error){
         // 试改只看 AI 能不能思考并给出可用回复：模型主动要求复核、置信度偏低、
-        // 多轮分差过大或多轮识别不一致都属于"AI 答了，只是要人看一眼"，试改照样通过。
+        // 多轮分差过大都属于"AI 答了，只是要人看一眼"，试改照样通过。
         // 网络失败、JSON 无效、格式错误等真正的错误仍走外层 catch 让试改失败。
         if(error.code!=='MANUAL_REVIEW_REQUIRED')throw error;
         review=error.review||{};
