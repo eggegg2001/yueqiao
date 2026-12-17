@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG = {
   material: '', reference: '', rubric: '', maxScore: '',
   provider: 'deepseek', baseUrl: PROVIDERS.deepseek.url, model: PROVIDERS.deepseek.model,
   apiKey: '', keyVersion: '', modelProfileId: '', ocrModelProfileId: '', requestTimeout: 240, cardDelay: 0, nextTimeout: 600, paperCount: '',
-  rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null,
+  rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null, questionTarget: null,
   subject:'', grade:'', questionType:'', examples:'', otherRequirements:'',
   gradingMode:'image', aggregation:'average',
   // Below this self-reported confidence the paper is handled by reviewPolicy:

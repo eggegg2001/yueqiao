@@ -356,6 +356,7 @@ textarea[data-autosize],.rubric-editor textarea[data-autosize] { display:block; 
 .target-status strong { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:500; }
 .target-status-line { display:flex; align-items:center; flex-wrap:wrap; gap:0 8px; font-size:12px; color:var(--muted); }
 .target-section .target-status-line .text-button { margin:0; }
+.target-section .target-note { margin:8px 12px 0; font-size:12px; line-height:1.6; color:var(--muted); }
 .pick-control,.pick-control.secondary { inline-size:auto; min-inline-size:176px; min-block-size:40px; padding:9px 12px; border-radius:8px; background:var(--paper); border:0; justify-content:center; font-size:14px; }
 .is-selected .pick-control { min-inline-size:96px; margin-inline-start:auto; }
 .target-control:has(.active) { background:var(--soft); }

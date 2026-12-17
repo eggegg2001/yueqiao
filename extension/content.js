@@ -185,10 +185,11 @@
       return null;
     }
     if (kind === 'score') return path.find(n => n.matches('input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]')) || null;
+    if (kind === 'question') return path.find(n => n instanceof Element && !['HTML','BODY'].includes(n.localName.toUpperCase())) || null;
     return path.find(n => n.matches('button,input[type=submit],input[type=button],[role=button],a')) || null;
   }
 
-  const roleNames={image:'答题图片',score:'分数框',submit:'提交按钮'};
+  const roleNames={image:'答题图片',score:'分数框',submit:'提交按钮',question:'题号'};
   const selectionFill='background-color:rgba(220,38,38,.08);background-image:radial-gradient(circle,rgba(220,38,38,.32) .65px,transparent .85px);background-size:6px 6px;background-clip:padding-box;';
   let markTargets=[],markHost=null,markRoot=null,markObserver=null,markTimer=0,markRaf=0;
   function queueMarks(){if(!document.hidden&&!markRaf)markRaf=requestAnimationFrame(()=>{markRaf=0;drawMarks();});}
@@ -266,7 +267,7 @@
       @media(prefers-reduced-motion:reduce){.box,.element-label{transition:none}}
     </style><div class="veil"></div><div class="box initial" hidden><i></i><i></i><i></i><i></i></div><div class="element-label" hidden></div><div class="tip"></div>`;
     const veil = shadow.querySelector('.veil'), box = shadow.querySelector('.box'), label = shadow.querySelector('.element-label'), tip = shadow.querySelector('.tip');
-    const names = { image: '答题图片', score: '分数输入框', submit: '提交按钮' };
+    const names = { image: '答题图片', score: '分数输入框', submit: '提交按钮', question: '题号' };
     tip.textContent = `点击选择${names[kind]}，Esc / 右键取消`;
     document.documentElement.append(host);
     try { host.setAttribute('popover', 'manual'); host.showPopover(); }
@@ -438,6 +439,56 @@
     const region=questionRegion(target);
     return {text:regionText(region),heading:regionHeading(region),path:location.pathname,url:location.href.slice(0,300),documentToken};
   }
+  function questionText(target){
+    const node=resolve(target);
+    const raw=node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement?node.value:node.textContent;
+    return String(raw??'').replace(/\s+/g,' ').trim().slice(0,300);
+  }
+  // The teacher picks the element that shows the current question number. Any
+  // change to its text means the platform moved on, so the worker pauses at once
+  // instead of grading the next question into this question's score box.
+  let questionMonitor=null;
+  function stopQuestionMonitor(){
+    const current=questionMonitor;questionMonitor=null;
+    if(!current)return;
+    clearInterval(current.timer);clearTimeout(current.scheduled);
+    current.observer?.disconnect();
+  }
+  function watchQuestion(message){
+    stopQuestionMonitor();
+    if(!message.target)return {watching:false};
+    const baseline=String(message.baseline??questionText(message.target)).replace(/\s+/g,' ').trim().slice(0,300);
+    if(!baseline)throw new Error('题号内容为空，请重新选择题号');
+    const session={target:message.target,baseline,missingSince:0,sent:false,scheduled:0,documentToken};
+    const report=(text,reason)=>{
+      if(session.sent)return;
+      session.sent=true;
+      stopQuestionMonitor();
+      void chrome.runtime.sendMessage({type:'QUESTION_CHANGED',target:session.target,baseline:session.baseline,text,reason,documentToken}).catch(()=>{});
+    };
+    const check=()=>{
+      if(questionMonitor!==session||session.sent)return;
+      let text;
+      try{text=questionText(session.target);session.missingSince=0;}
+      catch{
+        // A re-render can briefly detach the node; only report a lasting loss.
+        if(!session.missingSince)session.missingSince=Date.now();
+        if(Date.now()-session.missingSince>=1500)report('', '题号控件已消失或无法定位');
+        return;
+      }
+      if(text!==session.baseline)report(text, '题号文字已变化');
+    };
+    const schedule=()=>{
+      if(session.scheduled||questionMonitor!==session||session.sent)return;
+      session.scheduled=setTimeout(()=>{session.scheduled=0;check();},60);
+    };
+    session.observer=new MutationObserver(schedule);
+    session.observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['value']});
+    session.timer=setInterval(check,400);
+    questionMonitor=session;
+    check();
+    return {watching:true,baseline};
+  }
 
   function ensureInput(node, target) {
     if (!visible(node) || node.disabled || node.readOnly || node.getAttribute('aria-disabled') === 'true') throw new Error('分数框不可用，请检查页面状态');
@@ -458,7 +509,7 @@
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!chrome.runtime?.id || sender.id !== chrome.runtime.id) return;
-    if (!['PING','START_PICK','STOP_PICK','SET_MARKS','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','FILL_SCORE','CHECK_SCORE','CLICK_SUBMIT','QUESTION_INFO'].includes(message.type)) return;
+    if (!['PING','START_PICK','STOP_PICK','SET_MARKS','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','FILL_SCORE','CHECK_SCORE','CLICK_SUBMIT','QUESTION_INFO','QUESTION_TEXT','WATCH_QUESTION','UNWATCH_QUESTION'].includes(message.type)) return;
     let clickAttempted=false;
     const traceSteps=[],report=(message,details={},status='success')=>traceSteps.push({at:Date.now(),message,details,status});
     const run = async () => {
@@ -472,6 +523,9 @@
         case 'IMAGE_INFO': return imageInfo(message.target,false,message.recover);
         case 'IMAGE_STATE': return imageInfo(message.target,true,true);
         case 'QUESTION_INFO': return questionInfo(message.target);
+        case 'QUESTION_TEXT': return {text:questionText(message.target),documentToken};
+        case 'WATCH_QUESTION': return watchQuestion(message);
+        case 'UNWATCH_QUESTION': stopQuestionMonitor(); return {watching:false};
         case 'READ_IMAGE': return readImage(message.target,message.hashOnly);
         case 'CHECK_DOM': {
           const node = resolve(message.target);

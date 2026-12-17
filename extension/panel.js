@@ -404,7 +404,13 @@ function phaseText(phase,imageWait) {
 function badge(task) { return `<span class="badge ${esc(task.status)}">${svg(({draft:'settings-2',ready:'check',running:'play',paused:'pause',completed:'check',testing:'link',trial:'activity'})[task.status]||'activity',12)}${statuses[task.status] || task.status}</span>`; }
 function pageIdentity(task) {
   // The page title is enough to tell two grading pages apart; URLs are noise here.
-  return `<div class="task-page-identity"><span>${esc(task.tabTitle)}</span></div>`;
+  return `<div class="task-page-identity"><span>${esc(pageName(task))}</span></div>`;
+}
+function pageName(task) {
+  const title=String(task?.tabTitle||'').trim();
+  if(title&&!/^(https?:\/\/|chrome-extension:\/\/|file:\/\/)/i.test(title))return title;
+  if(task?.url){try{return new URL(task.url).hostname||'阅卷页面';}catch{}}
+  return '尚未绑定阅卷页面';
 }
 function pageOpenButton(task) {
   if(!task||task.tabClosed||task.error==='绑定的标签页已关闭，请新建任务')return '';
@@ -429,6 +435,9 @@ function taskStatus(task) {
 function taskCount(task) {
   const {done,total}=taskProgress(task);
   return total===null?'待设置份数':`${done}/${total} 份`;
+}
+function taskCountEditor(task) {
+  return `<span class="task-count"><strong>${taskCount(task)}</strong>${button('修改任务数','edit-total','task-neutral edit-total',`data-id="${esc(task.id)}" title="阅卷中也可以修改，立即生效"`)}</span>`;
 }
 function needsConfiguration(task){
   if(task.summaryOnly)return task.configurationIncomplete;
@@ -562,13 +571,15 @@ function platformIntro() {
   return `<div class="platform-intro"><p class="page-subtitle">请确认当前处在阅卷页</p><p class="platform-warning">请勿开启自动提交</p><div class="example-preview"><img class="grading-example" src="images/grading-example.png" alt="模拟阅卷示例：答题图片、分数框和提交按钮"><span aria-hidden="true">示例</span></div><button type="button" class="demo-link" data-action="open-demo">先用模拟阅卷页面尝试 ${svg('arrow',18)}</button></div>`;
 }
 function platformTargets(task) {
-  const c=configNow(),labels={image:'答题图片',score:'分数框',submit:'提交按钮'},pending=localPick||task?.pendingPick;
-  const page=task?`<div class="bound-page"><h2 class="bound-page-label">当前页面</h2><strong>${esc(task.tabTitle)}</strong></div>`:'';
-  return page+`<div class="platform-targets" ${task?'':'inert aria-disabled="true"'}>`+['image','score','submit'].map(kind=>{
-    const target=kind==='score'?c.scoreTargets[0]:kind==='image'?c.imageTarget:c.submitTarget;
+  const c=configNow(),labels={image:'答题图片',score:'分数框',submit:'提交按钮',question:'题号'},pending=localPick||task?.pendingPick;
+  const page=task?`<div class="bound-page"><h2 class="bound-page-label">当前页面</h2><strong>${esc(pageName(task))}</strong></div>`:'';
+  const targetOf=kind=>kind==='score'?c.scoreTargets[0]:kind==='image'?c.imageTarget:kind==='submit'?c.submitTarget:c.questionTarget;
+  return page+`<div class="platform-targets" ${task?'':'inert aria-disabled="true"'}>`+['image','score','submit','question'].map(kind=>{
+    const target=targetOf(kind),optional=kind==='question';
     const active=pending===kind,label=active?(target?'取消选择':'选择中，点击取消'):target?'重新选择':'选择'+labels[kind];
-    const inputIcon=svg(({image:'image',score:'text-cursor-input',submit:'square-mouse-pointer'})[kind],20);
-    return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${active?'选择中…':'已选择'}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div></section>`;
+    const inputIcon=svg(({image:'image',score:'text-cursor-input',submit:'square-mouse-pointer',question:'clipboard-list'})[kind],20);
+    const note=optional?'<p class="hint target-note">选填，选择后自动开启。点选显示当前题号的文字区域；题号文字一旦变化，立即暂停阅卷并发出提醒，避免阅卷平台自动切换到其他题目。</p>':'';
+    return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${active?'选择中…':'已选择'}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
   }).join('')+'</div>';
 }
 function confirmationPage() {
@@ -652,7 +663,7 @@ function scoringSummary(c){
 }
 function quickEditLinks(task,monitor=false) {
   const c=task.config,items=[
-    ['1','阅卷页面',task.tabTitle||'尚未绑定阅卷页面','external-link'],
+    ['1','阅卷页面',pageName(task),'external-link'],
     ['4',monitor?'修改AI':'AI',c.model?`${PROVIDERS[c.provider]?.name||c.provider} · ${c.model}`:'尚未选择 AI 模型','server'],
     ['3',monitor?'修改评分标准':'评分标准','参考答案、评分标准','clipboard-list'],
     // 评分设置按试改之后才配置：测试阅卷页不出现，正式阅卷页与任务页都有。
@@ -714,7 +725,7 @@ function referenceCard(task) {
 }
 function monitorOverview(task) {
   const configuring=!running(task)&&needsConfiguration(task);
-  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading"><div class="task-name-row">${taskName(task,'h1')}${pageOpenButton(task)}</div></div>${referenceCard(task)}${reviewCard(task)}${configuring?'':`<p class="task-progress"><strong>${taskCount(task)}</strong></p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
+  return `<section class="monitor-overview ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''}">${pageIdentity(task)}<div class="monitor-heading"><div class="task-name-row">${taskName(task,'h1')}${pageOpenButton(task)}</div></div>${referenceCard(task)}${reviewCard(task)}${configuring?'':`<p class="task-progress">${taskCountEditor(task)}</p>`}${taskStatus(task)}${taskControls(task)}<div class="monitor-config-content">${quickEditLinks(task,true)}</div></section>`;
 }
 function monitorRecords(task) {
   return `<div class="runtime-openers">${button(svg('activity',18)+'运行动态','show-runtime','secondary')}${button(svg('terminal',18)+'运行日志','show-runtime','secondary','data-window="debug"')}</div><section class="group-card"><div class="section-row"><h2 class="grading-title">阅卷记录</h2>${button('查看详情 '+svg('external-link',14),'records','text-button')}</div><div class="recent-records">${task.history.slice(-3).reverse().map((r,i)=>{const rounds=Array.isArray(r.result.rounds)?r.result.rounds:[];return `<div class="recent-record"><span><strong>第 ${(task.historyCount??task.history.length)-i} 份</strong><small>${new Date(r.at).toLocaleTimeString()}</small></span><b>${esc(r.result.scores.join(' / '))} 分</b><small>${r.submissionState==='clicked'?'已点击提交':r.submissionState==='blocked'?'未点击提交':r.submissionState==='review'?'人工复核，未填分':'待核对'}${rounds.length>1?` · ${rounds.length} 轮：${rounds.map(x=>x.scores.map(v=>Number(v)).join('/')).join(' → ')}`:''}</small></div>`;}).join('')||'<p class="hint">暂无阅卷记录</p>'}</div></section>`;
@@ -892,7 +903,7 @@ function render() {
   const liveConfig=configNow();
   for(const [key,min,max] of [['cardDelay',0,59],['nextTimeout',5,1800]])if(liveConfig[key]!==''&&Number.isFinite(Number(liveConfig[key]))&&Number(liveConfig[key])>=min&&Number(liveConfig[key])<=max)fieldErrors.delete(key);
   const pickPositions=new Map([...app.querySelectorAll('.pick-control')].map(node=>[node.dataset.kind,{rect:node.getBoundingClientRect(),selected:node.closest('.target-section').classList.contains('is-selected')}]));
-  for(const [key,value] of [['image',currentTask?.config.imageTarget],['score',currentTask?.config.scoreTargets?.length===1],['submit',currentTask?.config.submitTarget],['test',currentTask?.keyTest],['trial',currentTask?.trial]]){
+  for(const [key,value] of [['image',currentTask?.config.imageTarget],['score',currentTask?.config.scoreTargets?.length===1],['submit',currentTask?.config.submitTarget],['question',currentTask?.config.questionTarget],['test',currentTask?.keyTest],['trial',currentTask?.trial]]){
     if(value)fieldErrors.delete(key);
   }
   taskMotion.capture();
@@ -1174,7 +1185,7 @@ async function action(name, node) {
   if(name==='edit-total'){
     const task=state.tasks.find(t=>t.id===id),{done,total}=taskProgress(task),input=document.querySelector('#task-total-input');
     editingTotalId=id;input.value=total??'';input.min=String(Math.max(1,done));input.removeAttribute('aria-invalid');
-    document.querySelector('#task-total-error').hidden=true;document.querySelector('#task-total-hint').textContent=`已阅卷 ${done} 份，总份数不能小于已阅卷份数。`;
+    document.querySelector('#task-total-error').hidden=true;document.querySelector('#task-total-hint').textContent=`已阅卷 ${done} 份，总份数不能小于已阅卷份数。${task.status==='running'?'阅卷中修改会立即生效，无需暂停。':''}`;
     document.querySelector('#task-total-dialog').showModal();input.focus();input.select();return;
   }
   if(name==='score-step'){

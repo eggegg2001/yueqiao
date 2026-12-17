@@ -128,6 +128,13 @@ const keyOf = id => `task:${id}`;
 const demoUrl = () => chrome.runtime.getURL('demo/index.html');
 const isDemo = url => typeof url === 'string' && url.split(/[?#]/)[0] === demoUrl();
 const canGrade = url => /^https?:/.test(url || '') || isDemo(url);
+// Some pages leave document.title empty; Chrome then reports the URL as the tab
+// title. Show a page name (the real title, or the site host) instead of a link.
+function tabPageName(title,url,fallback='阅卷页面'){
+  const text=String(title||'').trim();
+  if(text&&!/^(https?:\/\/|chrome-extension:\/\/|file:\/\/)/i.test(text))return text;
+  try{return new URL(url).hostname||fallback;}catch{return fallback;}
+}
 async function browserWindow() {
   const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
   const saved = (await chrome.storage.session.get('browserWindowId')).browserWindowId;
@@ -329,7 +336,7 @@ async function saveReviewRecord(task,image,mode,detail){
     reviewRecordId:record.id,reviewRecordIndex:index,reviewImageHash:image.hash});
 }
 function publicTask(task) {
-  const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,...snapshot}=task;
+  const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,questionNumber,...snapshot}=task;
   const clean=clone(snapshot);clean.history=(clean.history||[]).slice(-3).map(record=>({...record,...(record.result?{result:{scores:record.result.scores||[],...(Array.isArray(record.result.rounds)?{rounds:record.result.rounds,aggregation:record.result.aggregation,confidenceRound:record.result.confidenceRound}:{})}}:{})}));clean.config.hasKey=Boolean(clean.config.apiKey);clean.config.hasOcrKey=Boolean(clean.config.ocrApiKey);
   for(const key of ['apiKey','keyVersion','ocrApiKey','ocrKeyVersion'])delete clean.config[key];
   return clean;
@@ -495,7 +502,7 @@ async function copyTask(source) {
     for(let n=2;tasks.some(t=>t.name.trim().toLocaleLowerCase()===name.toLocaleLowerCase());n++)name=`${base} ${n}`;
     const id=crypto.randomUUID(),now=Date.now();
     // Copy settings only: a new tab never inherits pending submissions or proofs of a trial on the original tab.
-    const task={id,tabId:tab.id,origin:new URL(url).origin,tabTitle:isDemo(url)?'模拟阅卷':fresh.title,url,name,nameCustom:true,createdAt:now,updatedAt:now,status:'draft',phase:'',wizardStep:needsBinding?1:Math.min(Number(source.wizardStep)||0,5),wizardVersion:5,config,submitted:0,history:[],historyCount:0,historyVersion:1,gradingTraceCount:0,logs:[],trial:null,keyTest:clone(source.keyTest),pendingPick:null,error:'',aiVersion:1,validationVersion:2};
+    const task={id,tabId:tab.id,origin:new URL(url).origin,tabTitle:isDemo(url)?'模拟阅卷':tabPageName(fresh.title,url),url,name,nameCustom:true,createdAt:now,updatedAt:now,status:'draft',phase:'',wizardStep:needsBinding?1:Math.min(Number(source.wizardStep)||0,5),wizardVersion:5,config,submitted:0,history:[],historyCount:0,historyVersion:1,gradingTraceCount:0,logs:[],trial:null,keyTest:clone(source.keyTest),pendingPick:null,error:'',aiVersion:1,validationVersion:2};
     await chrome.tabs.update(tab.id,{active:true});
     await registerTask(task);
     // The duplicated tab became active before the task was registered, so the
@@ -513,7 +520,13 @@ async function dom(task, target, type, extra = {},signal=null) {
   signal?.throwIfAborted();
   const response=await pageCommand({message:{type,target,...extra},signal,operationId,timeoutMs:type==='READ_IMAGE'?60000:20000,
     send:message=>chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0}),
-    reconnect:()=>inject(task,target.frameId??0),
+    reconnect:async()=>{
+      await inject(task,target.frameId??0);
+      // A reload or reconnect creates a new content script; restart the question
+      // number watch with the baseline recorded for this run.
+      const fresh=await getTask(task.id,{runtime:false}).catch(()=>null);
+      if(fresh?.config?.questionTarget)await armQuestionWatch(fresh).catch(()=>{});
+    },
     onRetry:async details=>{
       const tab=await tabFor(task);
       await trace(task.id,'dom','页面通信中断，自动重连目标框架后重试',{operationId,指令:type,框架:target.frameId??0,标签页活动:tab.active,标签页加载状态:tab.status,标签页已丢弃:tab.discarded,...details},'warn');
@@ -677,6 +690,7 @@ async function launch(task, mode) {
     await trace(task.id,'task',mode==='trial'?'开始试改':mode==='run'?'开始正式阅卷':'开始连接测试',{任务ID:task.id,标签页:task.tabId,页面:sourceSummary(task.url),模型:task.config.model,阅卷方式:task.config.gradingMode,满分:task.config.maxScore,轮次:task.config.rounds,合分:task.config.aggregation,提交间隔秒:task.config.cardDelay,等待下一题超时秒:task.config.nextTimeout,请求超时秒:task.config.requestTimeout},'start');
     if(mode!=='test'){
       await syncMarks(task).catch(()=>{});
+      if(task.config.questionTarget)await armQuestionWatch(task).catch(error=>trace(task.id,'task','题号监测未能启动',{原因:error.message||'未知'},'warn'));
       // Starting a task explicitly selects its own floating view. Later background
       // updates from other tasks cannot replace the task the user is viewing.
       if(!resuming)await chrome.tabs.sendMessage(task.tabId,{type:'EXECUTION_UPDATE',task:executionState(await getTask(task.id)),select:true},{frameId:0}).catch(()=>{});
@@ -735,7 +749,7 @@ async function launch(task, mode) {
       });
     } else await runTask(task, controller.signal);
   } catch (error) {
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted || error?.code==='QUESTION_CHANGED') {
       const errorText=redact(scrubSecrets(error.message,task.config));
       await trace(task.id,'task','操作已停止',{原因:errorText,错误类型:error.name,堆栈:error.stack},'error');
       await patch(task.id, { status: mode === 'run' ? 'paused' : 'draft', phase: 'error', error: errorText, review: error.code === 'MANUAL_REVIEW_REQUIRED' ? {...error.review, at: Date.now()} : null, ...(mode==='test'?{keyTestAttempt:null}:{}) });
@@ -745,7 +759,7 @@ async function launch(task, mode) {
         // Rings until the teacher handles this task, not just three times.
         await startReviewAlarm(task,error.review).catch(alertError=>trace(task.id,'task','人工复核提示失败',{原因:alertError.message},'warn'));
         await trace(task.id,'task','已发出人工复核提示',{提示音:'持续提示，直到处理这份答卷',成分得分:error.review?.scores,置信度:error.review?.confidence},'success').catch(()=>{});
-      } else if(mode==='run'){
+      } else if(mode==='run'||error.code==='QUESTION_CHANGED'){
         // 欠费、余额不足、上传失败等非人工触发的暂停，都发出与人工复核相同的提示音和系统通知。
         const reason=errorText.length>140?`${errorText.slice(0,140)}…`:errorText;
         await startPauseAlarm(task,'任务已暂停',`任务「${task.name}」已暂停：${reason}。打开阅桥处理后可继续。`).catch(alertError=>trace(task.id,'task','暂停提示失败',{原因:alertError.message},'warn'));
@@ -800,6 +814,29 @@ function verifyPaperImage(task,signal,label){
   return withPageReadRecovery(task,signal,label,(bounded,attempt)=>readImage(task,bounded,attempt?'':label,{retainData:false}));
 }
 
+async function readQuestionText(task,target){
+  const message={type:'QUESTION_TEXT',target},frameId=target.frameId??0;
+  let response;
+  try{response=await chrome.tabs.sendMessage(task.tabId,message,{frameId});}
+  catch{await inject(task,frameId);response=await chrome.tabs.sendMessage(task.tabId,message,{frameId});}
+  if(!response?.ok||response.protocol!==2)throw new Error(response?.error||'无法读取题号');
+  return response.data;
+}
+async function armQuestionWatch(task){
+  const target=task.config?.questionTarget;
+  if(!target)return;
+  const fresh=await getTask(task.id,{runtime:false});
+  let baseline=fresh.questionNumber?.text;
+  if(!baseline){
+    const info=await readQuestionText(fresh,target);
+    baseline=String(info.text||'').trim();
+    if(!baseline)throw new Error('题号内容为空，请重新选择题号');
+    await patch(task.id,{questionNumber:{text:baseline,at:Date.now()}},{runtime:false});
+  }
+  const message={type:'WATCH_QUESTION',target,baseline};
+  try{await chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0});}
+  catch{await inject(task,target.frameId??0);await chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0});}
+}
 // A run outlives the question it was started on: platforms normally swap the
 // answer card in place, but a teacher can also move to another question. The
 // bound page's own text decides, so a new card is never read as a new question:
@@ -808,6 +845,18 @@ const SAME_QUESTION=.5;
 // Text shorter than this cannot be judged; comparing it would only add noise.
 const comparable=(before,now,min)=>String(before??'').trim().length>=min&&String(now??'').trim().length>=min;
 async function assertSameQuestion(task,signal){
+  if(task.config.questionTarget){
+    try{
+      const number=await dom(task,task.config.questionTarget,'QUESTION_TEXT',{},signal);
+      const watched=task.questionNumber?.text;
+      if(watched&&number.text!==watched)throw Object.assign(new Error(`检测到题号已变化（「${watched}」→「${number.text||'无法读取'}」），已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`),{code:'QUESTION_CHANGED'});
+      if(!watched&&number.text)await patch(task.id,{questionNumber:{text:number.text,at:Date.now()}},{runtime:false});
+    }catch(error){
+      if(error?.code==='QUESTION_CHANGED')throw error;
+      signal.throwIfAborted();
+      await trace(task.id,'task','无法读取题号，本次填分照常进行',{原因:error?.message||'未知'},'warn');
+    }
+  }
   const targets=[...(task.config.scoreTargets||[]),task.config.imageTarget].filter(Boolean);
   let current=null,lastError=null;
   for(const target of targets){
@@ -1088,6 +1137,23 @@ async function handle(message, sender) {
       const size=Number.isFinite(p.width)&&Number.isFinite(p.height)?{width:Math.max(1,Math.min(10000,p.width)),height:Math.max(1,Math.min(10000,p.height))}:{};
       await patch(task.id,{[field]:{x:Math.max(0,Math.min(100000,p.x)),y:Math.max(0,Math.min(100000,p.y)),collapsed:Boolean(p.collapsed),auto:Boolean(p.auto),...size}});return;
     }
+    if(message.type==='QUESTION_CHANGED'){
+      const task=(await allTasks()).find(t=>t.tabId===sender.tab.id&&['running','trial'].includes(t.status)&&t.config.questionTarget);
+      if(!task)return {ok:true,ignored:true};
+      let senderOrigin=null;try{senderOrigin=new URL(sender.url).origin;}catch{}
+      if(senderOrigin!==task.origin)throw new Error('页面无权调用此操作');
+      if(task.questionNumber?.text&&message.baseline!==task.questionNumber.text)return {ok:true,ignored:true};
+      const before=String(message.baseline??'').slice(0,120),after=String(message.text??'').slice(0,120);
+      const reason=`检测到题号已变化（「${before}」→「${after||'无法读取'}」），已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`;
+      await trace(task.id,'task','题号发生变化，立即暂停任务',{原题号:before,当前题号:after,原因:message.reason||''},'error').catch(()=>{});
+      const runner=runners.get(task.id);
+      if(runner)runner.abort(Object.assign(new Error(reason),{code:'QUESTION_CHANGED'}));
+      else if(['running','trial'].includes(task.status)){
+        const latest=await patch(task.id,{status:task.status==='trial'?'draft':'paused',phase:'',error:reason,review:null});
+        await startPauseAlarm(latest,'任务已暂停',`任务「${latest.name}」${reason}`).catch(()=>{});
+      }
+      return {ok:true};
+    }
     if (!['PICK_SELECTED', 'PICK_CANCELLED'].includes(message.type)) throw new Error('页面无权调用此操作');
     const task = (await allTasks()).find(t => t.tabId === sender.tab.id && t.pendingPick);
     if (!task) return;
@@ -1100,8 +1166,12 @@ async function handle(message, sender) {
       const target = { ...message.target, kind: message.kind, frameId: sender.frameId };
       if (message.kind === 'image') config.imageTarget = target;
       else if (message.kind === 'submit') config.submitTarget = target;
+      else if (message.kind === 'question') config.questionTarget = target;
       else config.scoreTargets = [target];
-      fresh.config = config; fresh.trial = null; fresh.pendingPick = null; fresh.error = ''; fresh.questionWatch = null; fresh.updatedAt = Date.now();
+      fresh.config = config; fresh.pendingPick = null; fresh.error = '';
+      if(message.kind!=='question'){fresh.trial = null;fresh.questionWatch = null;}
+      else fresh.questionNumber = null;
+      fresh.updatedAt = Date.now();
       await writeTask(fresh);
     });
     await syncMarks(await getTask(task.id));
@@ -1125,9 +1195,9 @@ async function handle(message, sender) {
       await chrome.windows.update(window.id, { focused: true });
       if (task) {
         await clearMarks(task);
-        const config = clone(task.config); config.imageTarget = null; config.scoreTargets = []; config.submitTarget = null;
+        const config = clone(task.config); config.imageTarget = null; config.scoreTargets = []; config.submitTarget = null; config.questionTarget = null;
         await patch(task.id, { tabId: tab.id, origin: new URL(demoUrl()).origin, url: demoUrl(), tabTitle: '模拟阅卷平台 · 数学第 37 题',
-          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '', questionWatch: null });
+          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '', questionWatch: null, questionNumber: null });
       }
       return { tabId: tab.id };
     }
@@ -1160,7 +1230,7 @@ async function handle(message, sender) {
       const taskUrl = tab.url || tab.pendingUrl;
       if (!canGrade(taskUrl)) throw new Error('请先打开一个阅卷网页或扩展内置模拟页面');
       const id = crypto.randomUUID();
-      const task = { id, tabId: tab.id, origin: new URL(taskUrl).origin, tabTitle: isDemo(taskUrl) ? '模拟阅卷' : tab.title, url: taskUrl, name: defaultTaskName(await allTasks()), createdAt: Date.now(), updatedAt: Date.now(), status: 'draft', phase: '', wizardStep: 0, wizardVersion: 5, config: {...await defaultSettings(),model:''}, submitted: 0, history: [], historyCount:0,historyVersion:1,gradingTraceCount:0,logs: [], trial: null, keyTest: null, pendingPick: null, error: '' };
+      const task = { id, tabId: tab.id, origin: new URL(taskUrl).origin, tabTitle: isDemo(taskUrl) ? '模拟阅卷' : tabPageName(tab.title,taskUrl), url: taskUrl, name: defaultTaskName(await allTasks()), createdAt: Date.now(), updatedAt: Date.now(), status: 'draft', phase: '', wizardStep: 0, wizardVersion: 5, config: {...await defaultSettings(),model:''}, submitted: 0, history: [], historyCount:0,historyVersion:1,gradingTraceCount:0,logs: [], trial: null, keyTest: null, pendingPick: null, error: '' };
       task.aiVersion=1;
       task.validationVersion=2;
       await registerTask(task); return publicTask(task);
@@ -1174,9 +1244,9 @@ async function handle(message, sender) {
       if (task.history.length || task.submitted) throw new Error('已有阅卷记录的任务不能更换页面，请新建任务');
       await stopPicking(task);
       await clearMarks(task);
-      const config = clone(task.config);config.imageTarget=null;config.scoreTargets=[];config.submitTarget=null;
-      return publicTask(await patch(task.id,{tabId:tab.id,url,origin:new URL(url).origin,tabTitle:tab.title || '阅卷模拟测试',config,
-        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:'',questionWatch:null}));
+      const config = clone(task.config);config.imageTarget=null;config.scoreTargets=[];config.submitTarget=null;config.questionTarget=null;
+      return publicTask(await patch(task.id,{tabId:tab.id,url,origin:new URL(url).origin,tabTitle:tabPageName(tab.title,url,'阅卷模拟测试'),config,
+        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:'',questionWatch:null,questionNumber:null}));
     }
     case 'SAVE': return publicTask(await lock('task-names',()=>lock(message.id, async () => {
       const task = await getTask(message.id);
@@ -1269,7 +1339,7 @@ async function handle(message, sender) {
     }));
     case 'PICK': return lock('picker:'+message.id,async()=>{
       const task = await getTask(message.id); checkConflict(task);
-      if (!['image', 'score', 'submit'].includes(message.kind)) throw new Error('选择类型无效');
+      if (!['image', 'score', 'submit', 'question'].includes(message.kind)) throw new Error('选择类型无效');
       if ((await allTasks()).some(t => t.id !== task.id && t.tabId === task.tabId && (t.pendingPick || activeStatuses.includes(t.status)))) throw new Error('请先结束该标签页的其他操作');
       const frames = await inject(task);
       await patch(task.id, { pendingPick: message.kind, error: '' });
@@ -1285,7 +1355,8 @@ async function handle(message, sender) {
       if (message.kind === 'score') config.scoreTargets.splice(message.index, 1);
       else if (message.kind === 'image') config.imageTarget = null;
       else if (message.kind === 'submit') config.submitTarget = null;
-      const changed = await patch(task.id, { config, trial: null, status: 'draft' });
+      else if (message.kind === 'question') config.questionTarget = null;
+      const changed = await patch(task.id, message.kind === 'question' ? { config, questionNumber: null } : { config, trial: null, status: 'draft' });
       await syncMarks(changed);return publicTask(changed);
     }
     case 'PREVIEW': { const task = await getTask(message.id); return readImage(task, new AbortController().signal); }
@@ -1377,7 +1448,11 @@ async function handle(message, sender) {
       let origin=null;try{origin=new URL(tab.url||tab.pendingUrl).origin;}catch{}
       if(origin!==task.origin)throw Error('标签页已离开原阅卷网站，请返回后重新确认');
       const current=await currentPage().catch(()=>null);
-      if(current?.id===tab.id)return {ok:true,alreadyCurrent:true,tabId:tab.id};
+      if(current?.id===tab.id){
+        // Opening a task is also the moment to refresh a stale or URL-like tab name.
+        if(tab.title&&tab.title!==task.tabTitle&&!/^(https?:\/\/|chrome-extension:\/\/|file:\/\/)/i.test(tab.title))await patch(task.id,{tabTitle:tab.title}).catch(()=>{});
+        return {ok:true,alreadyCurrent:true,tabId:tab.id};
+      }
       await focusTaskPage(task);await syncMarks(task);return {ok:true,alreadyCurrent:false,tabId:tab.id};
     }
     default: throw new Error('未知扩展操作');
