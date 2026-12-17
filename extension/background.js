@@ -672,7 +672,26 @@ async function launch(task, mode) {
       await gradingSlots.run(controller.signal,async()=>{
       task=await getTask(task.id);
       const image = await stableImage(task,controller.signal);
-      const result = await gradeWithConversation(task,image,controller.signal,'trial');
+      let result, review=null;
+      try{
+        result = await gradeWithConversation(task,image,controller.signal,'trial');
+      }catch(error){
+        // 试改只看 AI 能不能思考并给出可用回复：模型主动要求复核、置信度偏低、
+        // 多轮分差过大或多轮识别不一致都属于"AI 答了，只是要人看一眼"，试改照样通过。
+        // 网络失败、JSON 无效、格式错误等真正的错误仍走外层 catch 让试改失败。
+        if(error.code!=='MANUAL_REVIEW_REQUIRED')throw error;
+        review=error.review||{};
+        const fresh=await getTask(task.id);
+        result={scores:Array.isArray(review.scores)?review.scores:[],confidence:typeof review.confidence==='number'?review.confidence:null,
+          student_answer:review.student_answer||'',feedback:review.feedback||review.reason||'',needs_review:true,
+          ...(Array.isArray(review.rounds)?{rounds:review.rounds,aggregation:task.config.retryAggregation}:{})};
+        controller.signal.throwIfAborted();
+        await finishConversation(task.id,'试改完成：AI 建议人工复核，按通过处理，未填分。');
+        await log(task.id,'试改完成（AI 建议人工复核，试改通过）');
+        await trace(task.id,'task','试改完成',{分数:result.scores,需要复核:true,原因:review.reason||''},'success');
+        await patch(task.id,{status:'ready',phase:'',error:'',review:null,trial:{result,imageHash:image.hash,signature:await trialSignature(task.config),at:Date.now(),submitted:true,submissionState:'review',recordId:fresh.reviewRecordId||null,review:{reason:review.reason||'',confidence:review.confidence??null}}});
+        return;
+      }
       const submitted = await submitGraded(task,image,result,controller.signal,'trial');
       controller.signal.throwIfAborted();
       await finishConversation(task.id,'试改完成，已填分并点击提交。');
@@ -1235,7 +1254,9 @@ async function handle(message, sender) {
       // Editing the reference answer mid-run must not throw the run away: the trial
       // gate only applies before a task has produced its first record.
       const started=(task.submitted||0)>0 || (task.history||[]).length>0;
-      if (message.type === 'START' && !started && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !(task.history.some(r=>r.id===task.trial.recordId&&r.submissionState==='clicked')||(await readRecord(task.id,task.trial.recordId))?.submissionState==='clicked'))) throw new Error('请先完成当前配置的试改并确认结果');
+      // 试改通过即可开始：正常试改已点击提交；试改时 AI 要求人工复核的记录状态为 review，同样算通过。
+      const trialRecord=task.trial?.recordId?(task.history.some(r=>r.id===task.trial.recordId&&['clicked','review'].includes(r.submissionState))?{submissionState:'ok'}:await readRecord(task.id,task.trial.recordId)):null;
+      if (message.type === 'START' && !started && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !['clicked','review'].includes(trialRecord?.submissionState))) throw new Error('请先完成当前配置的试改并确认结果');
       silencedReviews.delete(task.id);
       await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}),...{review:null},...{} });
       void launch(task, message.type === 'START' ? 'run' : message.type === 'TRIAL' ? 'trial' : 'test');
