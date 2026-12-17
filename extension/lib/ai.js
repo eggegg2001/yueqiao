@@ -188,9 +188,9 @@ export async function listModels(config,signal=new AbortController().signal) {
 // half-loaded tunnel routinely fails the first request. Every failure is retried,
 // including 401/402/404 (a service that is still booting answers those too), and
 // only the last attempt's error is reported.
-export const CONNECTION_ATTEMPTS=5;
+const CONNECTION_ATTEMPTS=5;
 // One attempt gets a generous timeout, wider than a grading request's reminder.
-export const CONNECTION_TIMEOUT=60;
+const CONNECTION_TIMEOUT=60;
 
 export async function connectWithRetry({config,options={},signal,wait,onAttempt=async()=>{},request:attempt=null}){
   const send=attempt||request;

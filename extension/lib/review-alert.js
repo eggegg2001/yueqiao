@@ -65,6 +65,3 @@ export async function clearReviewNotification(taskId){
 export async function reviewSoundEnabled(){
   try{const stored=await chrome.storage.local.get('reviewSound');return stored.reviewSound!==false;}catch{return true;}
 }
-export async function setReviewSound(enabled){
-  await chrome.storage.local.set({reviewSound:enabled!==false});
-}

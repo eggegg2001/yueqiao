@@ -169,9 +169,6 @@ export async function savePaperResult(taskId,record){
   const paper=await hydrateEntry(stored,{images:false});
   await putEntry('papers',await externalize('papers',{...paper,record},stored.external?.rootId));
 }
-export async function appendTrace(taskId,event) {
-  return appendTraces(taskId,[event]);
-}
 export async function appendTraces(taskId,events) {
   if(!events.length)return;
   const entries=await externalizeLogs('events',events.map(event=>logIndex({...event,taskId}))),db=await open();
@@ -282,13 +279,4 @@ export async function migrateStoredData(progress=()=>{}){
     }
   }
   return {scanned,moved};
-}
-export async function deleteTraces(taskId) {
-  const db=await open();
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction('events','readwrite'),store=tx.objectStore('events');
-    const request=store.index('taskId').openKeyCursor(IDBKeyRange.only(taskId));
-    request.onsuccess=()=>{const cursor=request.result;if(cursor){store.delete(cursor.primaryKey);cursor.continue();}};
-    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error || Error('无法删除诊断日志'));
-  });
 }

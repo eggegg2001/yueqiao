@@ -39,8 +39,8 @@ export const DEFAULT_CONFIG = {
 };
 
 // Ranges shared by task validation, saved defaults and the settings page.
-export const CONFIG_RANGES = { requestTimeout:[10,240], cardDelay:[0,59], nextTimeout:[5,1800] };
-export const MAX_RETRY_TIMES = 5;
+const CONFIG_RANGES = { requestTimeout:[10,240], cardDelay:[0,59], nextTimeout:[5,1800] };
+const MAX_RETRY_TIMES = 5;
 
 // Round and clamp instead of rejecting, so an old or hand-edited value can never
 // block a run: the contract says retryTimes is clamped to 1..5.
@@ -209,7 +209,7 @@ export function jsonObjects(text) {
   return results;
 }
 
-export function validateScores(scores, c) {
+function validateScores(scores, c) {
   if (!Array.isArray(scores) || scores.length !== c.scoreTargets.length) throw new Error(`分项数量错误，应有 ${c.scoreTargets.length} 个分数`);
   const max = Number(c.maxScore);
   for (const score of scores) {
@@ -222,7 +222,7 @@ export function validateScores(scores, c) {
 // Keep whatever the model did return so the review card can show a number and a
 // confidence instead of only prose. Never validated here: these values are shown
 // to a teacher, not filled into the page.
-export function reviewDetail(v){
+function reviewDetail(v){
   const scores=Array.isArray(v.scores)?v.scores.filter(s=>typeof s==='number'&&Number.isFinite(s)):typeof v.score==='number'&&Number.isFinite(v.score)?[v.score]:[];
   const confidence=typeof v.confidence==='number'&&Number.isFinite(v.confidence)&&v.confidence>=0&&v.confidence<=1?v.confidence:null;
   return { scores, confidence, student_answer: typeof v.student_answer==='string'?v.student_answer.slice(0,20000):'' };

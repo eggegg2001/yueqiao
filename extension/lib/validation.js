@@ -22,7 +22,7 @@ export async function connectionParts(config){
   const scoring=await digest(stable(connection(c))),ocr=await digest(stable(connection(ocrConfig(c))));
   return {scoring,ocr,signature:await digest(stable({scoring,ocr}))};
 }
-export async function connectionSignature(config){
+async function connectionSignature(config){
   return (await connectionParts(config)).signature;
 }
 // Only what decides whether this question is graded right: the question material,

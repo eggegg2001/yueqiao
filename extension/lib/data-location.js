@@ -10,7 +10,7 @@ function open(){return database ||= new Promise((resolve,reject)=>{
 });}
 async function get(store,key){const db=await open();return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function put(store,value,key){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');if(key===undefined)tx.objectStore(store).put(value);else tx.objectStore(store).put(value,key);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});}
-export async function savedLocations(){const db=await open();return new Promise((resolve,reject)=>{const r=db.transaction('roots').objectStore('roots').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+async function savedLocations(){const db=await open();return new Promise((resolve,reject)=>{const r=db.transaction('roots').objectStore('roots').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 export async function activeLocation(){return await get('settings','active') || null;}
 export async function taskDirectories(taskId){
   safeId(taskId);
