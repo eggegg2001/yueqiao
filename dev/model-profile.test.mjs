@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {DEFAULT_CONFIG,buildPrompt} from '../extension/lib/core.js';
+import {DEFAULT_CONFIG,buildPrompt,autoResumeError,AUTO_RESUME_LIMIT} from '../extension/lib/core.js';
 import {makeModelProfile} from '../extension/lib/model-profiles.js';
 import {connectionSignature,trialSignature} from '../extension/lib/validation.js';
 import {prepareRestart,restartCount,startRunSession,runLimitReached,taskProgress,changeTaskTotal} from '../extension/lib/task-run.js';
@@ -409,4 +409,36 @@ test('restarted production loop submits exactly the requested new papers without
     submitGraded:async(task,image)=>{snapshot.submitted++;snapshot.history.push({imageHash:image.hash});},wait:async()=>{}
   });
   assert.deepEqual(seen,['new-11','new-12'],`new runTask dependencies: ${added.join(', ')||'none'}`);assert.equal(snapshot.history.length,13);assert.equal(snapshot.status,'completed');
+});
+test('the production loop automatically continues after a page refresh or rejected score fill',async()=>{
+  const snapshot={id:'auto',submitted:0,runSession:{startSubmitted:0,limit:1},config:{cardDelay:0},history:[],status:'running'},gradedImages=[],submits=[];
+  let first=true;
+  await runProductionLoop(snapshot,{
+    validateTask:async()=>{},getTask:async()=>structuredClone(snapshot),syncMarks:async()=>{},trace:async()=>{},log:async()=>{},finishConversation:async()=>{},
+    runLimitReached,gradingSlots:createLimiter(3),lock:async(id,fn)=>fn(),autoResumeError,AUTO_RESUME_LIMIT,
+    patch:async(id,patch)=>Object.assign(snapshot,patch),stableImage:async()=>({hash:'paper-1'}),
+    verifyPaperImage:async()=>({hash:'paper-1'}),
+    gradeWithConversation:async(task,image)=>{gradedImages.push(image.hash);return {scores:[6]};},
+    submitGraded:async(task,image)=>{submits.push(image.hash);if(first){first=false;throw new Error('页面未接受填入的分数，已停止提交');}snapshot.submitted++;snapshot.history.push({imageHash:image.hash});},
+    wait:async()=>{}
+  });
+  assert.deepEqual(submits,['paper-1','paper-1'],'the same paper is filled again without asking the AI twice');
+  assert.deepEqual(gradedImages,['paper-1']);
+  assert.equal(snapshot.submitted,1);assert.equal(snapshot.status,'completed');
+});
+
+test('a page change moves the automatic retry to the new paper instead of reusing stale grading',async()=>{
+  const snapshot={id:'auto2',submitted:0,runSession:{startSubmitted:0,limit:1},config:{cardDelay:0},history:[],status:'running'},gradedImages=[],submits=[];
+  let first=true,current='paper-1';
+  await runProductionLoop(snapshot,{
+    validateTask:async()=>{},getTask:async()=>structuredClone(snapshot),syncMarks:async()=>{},trace:async()=>{},log:async()=>{},finishConversation:async()=>{},
+    runLimitReached,gradingSlots:createLimiter(3),lock:async(id,fn)=>fn(),autoResumeError,AUTO_RESUME_LIMIT,
+    patch:async(id,patch)=>Object.assign(snapshot,patch),stableImage:async()=>({hash:current}),
+    verifyPaperImage:async()=>({hash:current}),
+    gradeWithConversation:async(task,image)=>{gradedImages.push(image.hash);return {scores:[6]};},
+    submitGraded:async(task,image)=>{submits.push(image.hash);if(first){first=false;current='paper-2';throw new Error('AI 评分期间答题图片或页面已变化，未执行填分提交');}snapshot.submitted++;snapshot.history.push({imageHash:image.hash});},
+    wait:async()=>{}
+  });
+  assert.deepEqual(gradedImages,['paper-1','paper-2']);assert.deepEqual(submits,['paper-1','paper-2']);
+  assert.equal(snapshot.submitted,1);assert.equal(snapshot.status,'completed');
 });

@@ -1717,8 +1717,11 @@ let silencedReview='';
 function silenceReview(){
   if(document.visibilityState!=='visible')return;
   const task=taskNow(),review=task?.review;
-  if(!task||!review)return;
-  const stamp=`${task.id}:${review.at||0}`;
+  if(!task)return;
+  // 人工复核和任务暂停共用同一套提醒，看到对应任务详情后即停止响铃。
+  const paused=task.status==='paused'&&Boolean(task.error);
+  if(!review&&!paused)return;
+  const stamp=`${task.id}:${review?.at||task.error||''}`;
   if(silencedReview===stamp)return;
   silencedReview=stamp;
   void chrome.runtime.sendMessage({type:'STOP_REVIEW_ALERT',id:task.id}).catch(()=>{});

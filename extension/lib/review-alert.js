@@ -27,12 +27,12 @@ export async function stopReviewAlert(eventId){
 // The sidebar can be closed with the window, so the alarm has to be visible on
 // the browser itself: a badged icon and a system notification that survives until
 // the teacher deals with the paper.
-const BADGE='!';
-export async function showReviewBadge(text=BADGE){
+const BADGE='!',DEFAULT_TITLE='阅桥：有答卷等待人工复核';
+export async function showReviewBadge(text=BADGE,title=DEFAULT_TITLE){
   try{
     await chrome.action.setBadgeBackgroundColor({color:'#b42318'});
     await chrome.action.setBadgeText({text});
-    await chrome.action.setTitle({title:text?'阅桥：有答卷等待人工复核':'打开阅桥'});
+    await chrome.action.setTitle({title:text?title:'打开阅桥'});
   }catch{}
 }
 export async function clearReviewBadge(){
@@ -42,12 +42,12 @@ export async function clearReviewBadge(){
   }catch{}
 }
 // Blink a few times so the change catches the eye, then leave it lit.
-export async function blinkReviewBadge(times=6){
+export async function blinkReviewBadge(times=6,title=DEFAULT_TITLE){
   for(let i=0;i<times;i++){
-    await showReviewBadge(i%2?'':BADGE);
+    await showReviewBadge(i%2?'':BADGE,title);
     await new Promise(resolve=>setTimeout(resolve,600));
   }
-  await showReviewBadge();
+  await showReviewBadge(BADGE,title);
 }
 export async function notifyReview(taskId,title,message){
   try{

@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, validateConfig, validateModelSettings, validateScoringSettings, textSimilarity, digest, redact, jsonObjects, apiUrl } from './lib/core.js';
+import { DEFAULT_CONFIG, validateConfig, validateModelSettings, validateScoringSettings, textSimilarity, digest, redact, jsonObjects, apiUrl, autoResumeError, AUTO_RESUME_LIMIT } from './lib/core.js';
 import { grade, request, listModels, connectWithRetry } from './lib/ai.js';
 import { ocrConfig, resolveModelConfig, requiresKey } from './lib/models.js';
 import {makeModelProfile,publicModelProfile,modelProfilePatch,modelProfileChange,invalidateModelTests,sameModelConnection} from './lib/model-profiles.js';
@@ -32,14 +32,19 @@ async function silenceAlarmOnActiveTab(){
   if(!tab)return;
   for(const task of await allTasks()) if(reviewAlarms.has(task.id)&&task.tabId===tab.id) await stopReviewAlarm(task.id);
 }
-async function startReviewAlarm(task,detail){
+// 人工复核和其他导致任务暂停的情况共用同一套提醒：标签页未在看时才响铃，
+// 并伴随扩展图标闪烁与系统通知。
+async function startPauseAlarm(task,title,message,badgeTitle='阅桥：任务需要处理'){
   reviewAlarms.add(task.id);
   if(await taskTabIsActive(task)){silencedReviews.add(task.id);return;}
-  void notifyReview(task.id,'需要人工复核',`任务「${task.name}」有一份答卷没有填分，打开阅桥核对。`);
+  void notifyReview(task.id,title,message);
   if(silencedReviews.has(task.id))return;
-  void blinkReviewBadge();
+  void blinkReviewBadge(6,badgeTitle);
   if(!await reviewSoundEnabled())return;
   await playReviewAlert(task.id);
+}
+async function startReviewAlarm(task,detail){
+  await startPauseAlarm(task,'需要人工复核',`任务「${task.name}」有一份答卷没有填分，打开阅桥核对。`,'阅桥：有答卷等待人工复核');
 }
 async function stopReviewAlarm(id){
   const ids=id?[id]:[...reviewAlarms];
@@ -399,7 +404,13 @@ const ready = (async () => {
     if (task.conversation?.some(turn => turn.state === 'waiting')) {
       await patch(task.id, { conversation: task.conversation.map(turn => turn.state === 'waiting' ? { ...turn, state: 'cancelled', completedAt: Date.now(), error: '后台已重启，本次请求中断。' } : turn) });
     }
-    if (activeStatuses.includes(task.status)){await patch(task.id, { status: 'paused', phase: 'interrupted', error: '扩展后台已重启，任务已暂停。提交中的记录不会自动重提，请先核对平台。' });await trace(task.id,'task','扩展后台已重启，任务已暂停',{待提交记录:'不会自动重新点击'},'cancelled');}
+    if (activeStatuses.includes(task.status)){
+      const wasRun=task.status==='running';
+      const pauseMessage='扩展后台已重启，任务已暂停。提交中的记录不会自动重提，请先核对平台。';
+      await patch(task.id, { status: 'paused', phase: 'interrupted', error: pauseMessage });
+      await trace(task.id,'task','扩展后台已重启，任务已暂停',{待提交记录:'不会自动重新点击'},'cancelled');
+      if(wasRun)await startPauseAlarm(task,'任务已暂停',`任务「${task.name}」已暂停：${pauseMessage}`).catch(()=>{});
+    }
   }
   if(migrateImageTimeout)await chrome.storage.local.set({imageTimeoutMigrated:true});
   if(!(await chrome.storage.local.get('modelProfilesImported')).modelProfilesImported) {
@@ -724,6 +735,11 @@ async function launch(task, mode) {
         // Rings until the teacher handles this task, not just three times.
         await startReviewAlarm(task,error.review).catch(alertError=>trace(task.id,'task','人工复核提示失败',{原因:alertError.message},'warn'));
         await trace(task.id,'task','已发出人工复核提示',{提示音:'持续提示，直到处理这份答卷',成分得分:error.review?.scores,置信度:error.review?.confidence},'success').catch(()=>{});
+      } else if(mode==='run'){
+        // 欠费、余额不足、上传失败等非人工触发的暂停，都发出与人工复核相同的提示音和系统通知。
+        const reason=errorText.length>140?`${errorText.slice(0,140)}…`:errorText;
+        await startPauseAlarm(task,'任务已暂停',`任务「${task.name}」已暂停：${reason}。打开阅桥处理后可继续。`).catch(alertError=>trace(task.id,'task','暂停提示失败',{原因:alertError.message},'warn'));
+        await trace(task.id,'task','已发出任务暂停提示',{提示音:'与人工复核相同，持续到处理任务',原因:reason},'success').catch(()=>{});
       }
     }
   } finally {
@@ -836,9 +852,11 @@ async function submitGraded(task,image,result,signal,mode){
     const reuseReview=task.reviewRecordId && task.reviewImageHash===image.hash;
     const record = { mode, id: reuseReview?task.reviewRecordId:(image.recordId || crypto.randomUUID()), at: Date.now(), imageHash: image.hash, maxScore:gradingConfig.maxScore,hasArchive:Boolean(image.recordId), result, submissionState: 'pending' };
     if(!image.archive?.local)await savePaperResult(task.id,record);
+    // 自动继续重试同一张图时沿用刚才未点击的 blocked 记录，不再新增一条重复记录。
+    const reuseBlocked=!reuseReview && task.history.some(r=>r.id===record.id&&r.submissionState==='blocked');
     // Mark the image consumed BEFORE the irreversible click. Pending is never replayed.
-    const historyCount=reuseReview?(task.reviewRecordIndex??task.historyCount):(task.historyCount??task.history.length)+1;
-    const nextHistory=reuseReview?[...task.history.filter(r=>r.id!==record.id),record]:[...task.history,record];
+    const historyCount=reuseReview?(task.reviewRecordIndex??task.historyCount):reuseBlocked?(task.historyCount??task.history.length):(task.historyCount??task.history.length)+1;
+    const nextHistory=reuseReview||reuseBlocked?[...task.history.filter(r=>r.id!==record.id),record]:[...task.history,record];
     await saveRecord(task.id,record,historyCount);
     task = {...await patch(task.id, { phase: 'submitting',historyCount,historyVersion:1,history:nextHistory.slice(-3),reviewRecordId:null,reviewRecordIndex:null,reviewImageHash:null }),config:gradingConfig};
     await trace(task.id,'submit','已持久化待提交记录，随后只点击一次',{记录:record.id,imageHash:image.hash},'start');
@@ -883,18 +901,44 @@ async function runTask(task, signal) {
     task=await getTask(task.id,{runtime:false});
     if(runLimitReached(task))return;
     await trace(task.id,'task',`开始处理第 ${task.submitted+1} 份`,{},'start');
-    const image = await stableImage(task, signal);
-    // Changes saved while waiting for a new paper apply to its next AI request.
-    task=await getTask(task.id,{runtime:false});
-    if(runLimitReached(task))return;
-    await patch(task.id, { phase: 'grading' },{runtime:false});
-    const result = await gradeWithConversation(task, image, signal, 'run');
-    // Serialize quota edits with submission and recheck after a late AI reply.
-    await lock('quota:'+task.id,async()=>{
-      signal.throwIfAborted();
-      if(runLimitReached(await getTask(task.id,{runtime:false})))return;
-      await submitGraded(task,image,result,signal,'run');
-    });
+    // 页面刷新、控件重渲染或填分未生效时自动重来，不打断任务。已评出的结果在图片
+    // 仍是同一张时直接复用，只有页码推进到新答卷才重新请求 AI。
+    let graded=null;
+    for(let attempt=1;;attempt++){
+      try{
+        let image,result;
+        if(graded&&attempt>1){
+          const fresh=await verifyPaperImage(task,signal,'自动继续前核对原图');
+          if(fresh.hash===graded.image.hash){
+            image=Object.assign(fresh,{dataUrl:graded.image.dataUrl,recordId:graded.image.recordId,archive:graded.image.archive});
+            result=graded.result;
+          }else graded=null;
+        }
+        if(!graded){
+          image = await stableImage(task, signal);
+          // Changes saved while waiting for a new paper apply to its next AI request.
+          task=await getTask(task.id,{runtime:false});
+          if(runLimitReached(task))return;
+          await patch(task.id, { phase: 'grading' },{runtime:false});
+          result = await gradeWithConversation(task, image, signal, 'run');
+          graded={image,result};
+        }
+        // Serialize quota edits with submission and recheck after a late AI reply.
+        await lock('quota:'+task.id,async()=>{
+          signal.throwIfAborted();
+          if(runLimitReached(await getTask(task.id,{runtime:false})))return;
+          await submitGraded(task,image,result,signal,'run');
+        });
+        return;
+      }catch(error){
+        if(signal.aborted||attempt>=AUTO_RESUME_LIMIT||!autoResumeError(error))throw error;
+        await trace(task.id,'task','页面变化或填分未生效，自动继续',{第几次:attempt,上限:AUTO_RESUME_LIMIT,原因:error.message},'warn');
+        await finishConversation(task.id,`${error.message}，自动重试第 ${attempt} 次。`).catch(()=>{});
+        await wait(Math.min(5000,800*attempt),signal);
+        task=await getTask(task.id,{runtime:false});
+        if(runLimitReached(task))return;
+      }
+    }
     });
     signal.throwIfAborted();
     const latest=await getTask(task.id,{runtime:false});
@@ -1086,7 +1130,7 @@ async function handle(message, sender) {
     case 'RESUME_REVIEW_ALERT': {
       // Turning the sound back on while a paper is already waiting rings now.
       if(!await reviewSoundEnabled())return { ok: true };
-      const waiting=(await allTasks()).find(t=>t.review&&reviewAlarms.has(t.id));
+      const waiting=(await allTasks()).find(t=>reviewAlarms.has(t.id));
       if(waiting)void playReviewAlert(waiting.id).catch(()=>{});
       return { ok: true };
     }
@@ -1269,6 +1313,8 @@ async function handle(message, sender) {
       // 试改通过即可开始：正常试改已点击提交；试改时 AI 要求人工复核的记录状态为 review，同样算通过。
       const trialRecord=task.trial?.recordId?(task.history.some(r=>r.id===task.trial.recordId&&['clicked','review'].includes(r.submissionState))?{submissionState:'ok'}:await readRecord(task.id,task.trial.recordId)):null;
       if (message.type === 'START' && !started && (task.trial?.signature !== await trialSignature(task.config) || !task.trial?.submitted || !['clicked','review'].includes(trialRecord?.submissionState))) throw new Error('请先完成当前配置的试改并确认结果');
+      // 用户点「继续/开始」即表示已处理了暂停提示，停止响铃和通知。
+      await stopReviewAlarm(task.id).catch(()=>{});
       silencedReviews.delete(task.id);
       await patch(task.id, { status: message.type === 'START' ? 'running' : message.type === 'TRIAL' ? 'trial' : 'testing', phase: '', error: '',...(message.type==='START'?{runSession:startRunSession(task),restartPlan:null}:message.type==='TEST_KEY'?{keyTest:null}:message.type==='TRIAL'?{trial:null}:{}),...{review:null},...{} });
       void launch(task, message.type === 'START' ? 'run' : message.type === 'TRIAL' ? 'trial' : 'test');
@@ -1361,9 +1407,19 @@ chrome.windows.onFocusChanged.addListener(async id => {
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== 'watchdog') return;
   await ready;
-  for (const task of await listTaskSummaries()) if (activeStatuses.includes(task.status) && !runners.has(task.id)) await patch(task.id, { status: 'paused', error: '运行已中断，请核对最后一份的提交状态再继续' });
+  for (const task of await listTaskSummaries()) if (activeStatuses.includes(task.status) && !runners.has(task.id)) {
+    const wasRun=task.status==='running';
+    const message='运行已中断，请核对最后一份的提交状态再继续';
+    await patch(task.id, { status: 'paused', error: message });
+    if(wasRun)await startPauseAlarm(task,'任务已暂停',`任务「${task.name}」已暂停：${message}`).catch(()=>{});
+  }
 });
 chrome.tabs.onRemoved.addListener(async tabId => {
   await ready;
-  for (const task of await allTasks()) if (task.tabId === tabId) { await stopTask(task.id); await patch(task.id, { tabClosed:true,error: '绑定的标签页已关闭，请新建任务' }); }
+  for (const task of await allTasks()) if (task.tabId === tabId) {
+    const wasRun=task.status==='running';
+    await stopTask(task.id);
+    await patch(task.id, { tabClosed:true,error: '绑定的标签页已关闭，请新建任务' });
+    if(wasRun)await startPauseAlarm(task,'任务已暂停',`任务「${task.name}」已暂停：绑定的标签页已关闭，请新建任务。`).catch(()=>{});
+  }
 });

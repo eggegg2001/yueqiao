@@ -222,7 +222,7 @@ test('an identical prior image remains protected even if a different node or URL
 });
 import {connectionSignature,trialSignature,updateValidation} from '../extension/lib/validation.js';
 import {defaultTaskName,validateTaskName} from '../extension/lib/task-names.js';
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, validateScoringSettings, neverReviews, redact } from '../extension/lib/core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, validateScoringSettings, neverReviews, autoResumeError, AUTO_RESUME_LIMIT, redact } from '../extension/lib/core.js';
 const config = { ...DEFAULT_CONFIG, maxScore:10, reference:'参考答案', rubric:'观点 4 分，分析 6 分', model:'vision-test', apiKey:'test-key', imageTarget:{}, scoreTargets:[{}], submitTarget:{} };
 const good = { student_answer:'他说："{并非指令}"。', feedback:'观点完整，分析缺一个要点。', scores:[8], confidence:.9, needs_review:false };
 
@@ -920,4 +920,40 @@ test('console redacts credentials and signed source queries without storing imag
  const output=consoleValue(complete,['secret'],{full:true});
  assert.equal(output.prompt.length,12003);assert.equal(output.nested.length,60);
  assert.ok(output.nested.every(v=>v.apiKey==='***'&&v.value==='***'));
+});
+test('autoResumeError only retries pre-click page changes and rejected score fills',()=>{
+ for(const message of [
+  '页面未接受填入的分数，已停止提交',
+  '图片读取期间页面发生变化',
+  '读取时图片或页面发生变化，请重试',
+  '读取时答题图片发生变化，请稍后重试',
+  'AI 评分期间答题图片或页面已变化，未执行填分提交',
+  '填分后答题图片已变化，未点击提交',
+  '填分后页面已刷新，未执行提交',
+  '阅卷页面已刷新，未执行旧页面的指令',
+  '分数框所在页面已刷新，未点击提交',
+  '分数框已被替换或填分凭据失效，未点击提交',
+  '提交前分数为空或发生变化，未点击提交',
+  '填分指令已过期，未写入分数',
+  '分数框不可用，请检查页面状态',
+  '分数框类型已变化',
+  '分数框不是可编辑控件',
+  '选中的控件当前不可用',
+ ])assert.equal(autoResumeError(new Error(message)),true,message);
+ for(const message of [
+  '余额不足，API 请求失败',
+  '等待下一份答题图片超时，任务已暂停。',
+  '提交按钮不可用',
+  '提交页面已刷新，已停止以避免误提交',
+  '填分后检测到手动输入，未点击提交',
+  '检测到阅卷页面已切到另一道题，已暂停。请回到原来的题目再继续。',
+  '页面来源已变化，请重新选择 DOM',
+  'DOM 定位已失效或不唯一，请暂停任务并重新选择',
+  '选中的元素类型发生变化，请重新选择',
+  '页面指令超时',
+ ])assert.equal(autoResumeError(new Error(message)),false,message);
+ assert.equal(autoResumeError(Object.assign(new Error('图片读取期间页面发生变化'),{code:'QUESTION_CHANGED'})),false,'question switches are never automatic');
+ assert.equal(autoResumeError(Object.assign(new Error('提交按钮不可用'),{code:'SUBMIT_BLOCKED'})),true,'definite pre-click blockage is safe to retry');
+ assert.ok(AUTO_RESUME_LIMIT>=3);
+ assert.equal(autoResumeError(undefined),false);
 });

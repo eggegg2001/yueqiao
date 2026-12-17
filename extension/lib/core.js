@@ -125,6 +125,35 @@ export function neverReviews(c) {
   return aggregation !== 'review' && aggregation !== 'modeReview';
 }
 
+// 页面刷新、图片更新或控件重渲染导致的一次性核对失败：没有点击提交，重新读取并填分即可恢复，
+// 不应把整个任务停成"已暂停"等人值守。切题、手动改分、定位失效等需要人处理的情况不在其列。
+const AUTO_RESUME_ERRORS = [
+  /图片读取期间页面发生变化/,
+  /读取时图片或页面发生变化/,
+  /读取时答题图片发生变化/,
+  /AI 评分期间答题图片或页面已变化/,
+  /填分后答题图片已变化/,
+  /页面未接受填入的分数/,
+  /分数框所在页面已刷新/,
+  /填分后页面已刷新/,
+  /阅卷页面已刷新，未执行旧页面的指令/,
+  /分数框已被替换或填分凭据失效/,
+  /提交前分数为空或发生变化/,
+  /填分指令已过期/,
+  /分数框不可用，请检查页面状态/,
+  /分数框类型已变化/,
+  /分数框不是可编辑控件/,
+  /选中的控件当前不可用/,
+];
+export const AUTO_RESUME_LIMIT = 5;
+export function autoResumeError(error) {
+  if (error?.code === 'QUESTION_CHANGED') return false;
+  const message = String(error?.message || error || '');
+  if (/手动输入|已切到另一道题|请重新选择|重新选择 DOM|页面来源已变化|DOM 定位已失效|Shadow DOM 已变化|选中的元素类型发生变化/.test(message)) return false;
+  if (/提交按钮不可用|提交页面已刷新/.test(message)) return error?.code === 'SUBMIT_BLOCKED';
+  return AUTO_RESUME_ERRORS.some(pattern => pattern.test(message));
+}
+
 // Scoring preferences are also saved as defaults for new tasks, where targets
 // and criteria are absent. Blank timing fields mean "not filled in yet".
 export function validateScoringSettings(c) {
