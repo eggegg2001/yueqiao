@@ -450,6 +450,19 @@ function taskMenuItems(task,context='list'){
   if(context==='monitor'&&taskProgress(task).total!==null)items+=button(svg('pencil',16)+'修改任务数','edit-total','task-neutral',attrs);
   return items+deleteButton(task.id).replace('<button ','<button role="menuitem" tabindex="-1" ');
 }
+// The task sheet is a modal dialog: everything outside it is inert, so a popover
+// left in <body> would be drawn above the sheet but never receive the pointer —
+// hover and clicks would fall through to the buttons underneath. Keep the menu
+// inside the dialog while it is open and back in <body> once it closes.
+function placeTaskMenu(){
+  const menu=document.querySelector('#task-action-menu'),dialog=document.querySelector('#task-sheet');
+  const host=dialog.open?dialog:document.body;
+  if(menu.parentElement===host)return;
+  const open=menu.matches(':popover-open');
+  if(open)menu.hidePopover();
+  host.append(menu);
+  if(open)menu.showPopover();
+}
 function closeTaskMenu(){
   const menu=document.querySelector('#task-action-menu');
   if(menu.matches(':popover-open'))menu.hidePopover();
@@ -466,14 +479,19 @@ function syncTaskMenu(){
     menu.innerHTML=items;taskMenuMarkup=items;
     if(focused)(menu.querySelector(`[data-action="${CSS.escape(focused)}"]`)||menu.querySelector('[role="menuitem"]'))?.focus({preventScroll:true});
   }
-  const rect=trigger.getBoundingClientRect();
-  menu.style.left=Math.max(8,Math.min(innerWidth-menu.offsetWidth-8,rect.right-menu.offsetWidth))+'px';
-  menu.style.top=Math.max(8,Math.min(innerHeight-menu.offsetHeight-8,rect.bottom+6))+'px';
+  const rect=trigger.getBoundingClientRect(),menuWidth=menu.offsetWidth,menuHeight=menu.offsetHeight;
+  const below=rect.bottom+6,above=rect.top-menuHeight-6;
+  const top=below+menuHeight<=innerHeight-8?below:Math.max(8,above);
+  menu.style.left=Math.max(8,Math.min(innerWidth-menuWidth-8,rect.right-menuWidth))+'px';
+  menu.style.top=top+'px';
   trigger.setAttribute('aria-expanded','true');
 }
+let taskMenuPointerDown=null;
 function openTaskMenu(trigger){
-  if(taskMenuId===trigger.dataset.id){closeTaskMenu();return;}
+  if(taskMenuId===trigger.dataset.id||taskMenuPointerDown===trigger.dataset.id){taskMenuPointerDown=null;closeTaskMenu();return;}
+  taskMenuPointerDown=null;
   closeTaskMenu();taskMenuId=trigger.dataset.id;
+  placeTaskMenu();
   const menu=document.querySelector('#task-action-menu');
   taskMenuMarkup=taskMenuItems(state.tasks.find(t=>t.id===taskMenuId),view==='monitor'?'monitor':'list');menu.innerHTML=taskMenuMarkup;menu.showPopover();syncTaskMenu();
   menu.querySelector('[role="menuitem"]')?.focus({preventScroll:true});
@@ -797,11 +815,12 @@ function syncTaskSurface(){
   if(isTask){
     if(!dialog.open){
       home.hidden=false;document.querySelector('#task-sheet-content').append(app);
-      dialog.showModal();document.querySelector('#task-sheet-content').scrollTop=0;
+      dialog.showModal();placeTaskMenu();document.querySelector('#task-sheet-content').scrollTop=0;
       window.scrollTo({top:taskHomeScroll,behavior:'instant'});
     }
   }else{
     if(dialog.open)dialog.close();
+    placeTaskMenu();
     if(app.parentElement.id!=='main-page')document.querySelector('#main-page').prepend(app);
     home.hidden=true;
     syncWebsiteInfo();
@@ -1535,7 +1554,12 @@ taskActionMenu.addEventListener('keydown',event=>{
   }else if(event.key==='Tab')closeTaskMenu();
 });
 window.addEventListener('resize',syncTaskMenu);
-window.addEventListener('scroll',syncTaskMenu,{passive:true});
+// Scroll events do not bubble; capture catches the task sheet's inner scroller too.
+window.addEventListener('scroll',syncTaskMenu,{passive:true,capture:true});
+document.addEventListener('pointerdown',event=>{
+  const trigger=event.target.closest?.('[data-action="task-menu"]');
+  taskMenuPointerDown=trigger&&taskMenuId===trigger.dataset.id?trigger.dataset.id:null;
+},true);
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||(!localPick&&!taskNow()?.pendingPick&&!pickCancellation))return;
   event.preventDefault();event.stopImmediatePropagation();

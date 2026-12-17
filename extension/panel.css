@@ -657,7 +657,7 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .task-name-input { inline-size:100%; min-inline-size:0; padding:3px 6px; border:0; border-radius:6px; background:var(--paper); color:var(--ink); font:inherit; font-weight:600; caret-color:var(--ink); }
 .task-name-editor .field-alert { font-size:12px; font-weight:400; }
 .monitor-heading .task-name-editor { font-size:20px; line-height:1.5; }
-.task-action-menu { position:fixed; margin:0; padding:6px; border:0; border-radius:12px; background:var(--paper); box-shadow:0 6px 24px #00000024; inline-size:156px; max-block-size:calc(100dvh - 16px); overflow:auto; }
+.task-action-menu { position:fixed; inset:auto; margin:0; padding:6px; border:0; border-radius:12px; background:var(--paper); box-shadow:0 6px 24px #00000024; inline-size:156px; max-block-size:calc(100dvh - 16px); overflow:auto; }
 .task-action-menu:popover-open { display:flex; flex-direction:column; gap:4px; }
 .task-action-menu .button { justify-content:flex-start; inline-size:100%; min-block-size:36px; border:0; border-radius:8px; padding:7px 10px; font-size:12px; }
 .task-action-menu .button.danger { background:var(--danger); color:var(--on-accent); }
