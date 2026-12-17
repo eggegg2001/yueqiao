@@ -1141,7 +1141,7 @@ async function action(name, node) {
   if(name==='copy-task'){
     if(id===currentId&&Object.keys(edits).length)await save();
     node.disabled=true;
-    try{await bridge({type:'COPY_TASK',id});await refresh(true);toast('已复制任务和标签页');}
+    try{const copy=await bridge({type:'COPY_TASK',id});if(copy?.id)markActiveTabTask(copy.id);await refresh(true);toast('已复制任务和标签页');}
     finally{node.disabled=false;}return;
   }
   if(name==='edit-total'){

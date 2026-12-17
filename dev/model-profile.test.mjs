@@ -194,6 +194,21 @@ test('copying a running task duplicates its tab and all settings, with independe
   }finally{for(const key of Object.keys(chrome.tabs))delete chrome.tabs[key];Object.assign(chrome.tabs,saved);}
 });
 
+test('copying a task announces the duplicated tab so the task list highlights the copy',async()=>{
+  await setup();const original=task('a');Object.assign(original,{origin:'https://school.test',url:'https://school.test/review',status:'ready',wizardStep:6,pendingPick:null});
+  const tabs={...chrome.tabs},runtime=chrome.runtime,messages=[];
+  Object.assign(chrome.tabs,{
+    async get(id){return {id,status:'complete',url:original.url,title:'平台',active:true};},
+    async duplicate(){return {id:101,status:'complete',url:original.url,title:'平台',active:true};},
+    async update(){},async remove(){}
+  });
+  chrome.runtime={...runtime,sendMessage:async message=>{messages.push(message);}};
+  try{
+    const copy=await send({type:'COPY_TASK',id:'a'});
+    assert.deepEqual(messages.filter(m=>m.type==='TASK_TAB_ACTIVATED').at(-1),{type:'TASK_TAB_ACTIVATED',id:copy.id});
+  }finally{for(const key of Object.keys(chrome.tabs))delete chrome.tabs[key];Object.assign(chrome.tabs,tabs);chrome.runtime=runtime;}
+});
+
 test('copied iframe targets point to the duplicated frame, never the original frame ID',async()=>{
   await setup();Object.assign(task('a'),{origin:'https://school.test',url:'https://school.test/review',wizardStep:6});
   for(const target of [task('a').config.imageTarget,...task('a').config.scoreTargets,task('a').config.submitTarget])Object.assign(target,{frameId:7,frameOrigin:'https://frame.test'});

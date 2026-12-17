@@ -151,7 +151,7 @@ function taskOnTab(task, tab) {
   if (!tab || task.tabId !== tab.id || task.tabClosed || task.deletedAt) return false;
   const url = tab.url || tab.pendingUrl;
   if (!canGrade(url)) return false;
-  try { return new URL(url).origin === task.origin; } catch { return false; }
+  try { return new URL(url).origin === (task.origin || new URL(task.url).origin); } catch { return false; }
 }
 async function notifyTaskTab(tabId){
   try{
@@ -477,6 +477,9 @@ async function copyTask(source) {
     const task={id,tabId:tab.id,origin:new URL(url).origin,tabTitle:isDemo(url)?'模拟阅卷':fresh.title,url,name,nameCustom:true,createdAt:now,updatedAt:now,status:'draft',phase:'',wizardStep:needsBinding?1:Math.min(Number(source.wizardStep)||0,5),wizardVersion:5,config,submitted:0,history:[],historyCount:0,historyVersion:1,gradingTraceCount:0,logs:[],trial:null,keyTest:clone(source.keyTest),pendingPick:null,error:'',aiVersion:1,validationVersion:2};
     await chrome.tabs.update(tab.id,{active:true});
     await registerTask(task);
+    // The duplicated tab became active before the task was registered, so the
+    // activation event could not find it. Announce it now to highlight the copy.
+    await notifyTaskTab(tab.id);
     return publicTask(task);
   }catch(error){await chrome.tabs.remove(tab.id).catch(()=>{});throw error;}
 }
