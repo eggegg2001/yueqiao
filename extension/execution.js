@@ -229,7 +229,7 @@
   function messages(t){
     const rows=[],start=t.consoleRun.startedAt;
     for(const turn of t.conversation||[]){
-      rows.push(entry(turn.id+'-me',turn.startedAt,'',details(turn.id+'-prompt',`<p>${turn.stage==='reflection'?'请复核本题评分。':turn.stage==='ocr'?'请识别这张答题卡。':'请按评分标准阅卷。'}</p>`+(turn.hasImage?image(turn.imageHash):''),turn.prompt),'me'));
+      rows.push(entry(turn.id+'-me',turn.startedAt,'',details(turn.id+'-prompt',`<p>${turn.stage==='ocr'?'请识别这张答题卡。':'请按评分标准阅卷。'}</p>`+(turn.hasImage?image(turn.imageHash):''),turn.prompt),'me'));
       const candidate=turn.reply?.scores || (typeof turn.reply?.score==='number'?[turn.reply.score]:null);
       const scores=Array.isArray(candidate)&&candidate.every(n=>typeof n==='number'&&Number.isFinite(n))?candidate:null;
       const summary=turn.state==='waiting'?`<p class="waiting">思考中</p><p class="waiting-time" data-wait-since="${turn.startedAt}" data-ai-wait="true"></p>`:turn.error?`<p class="error">${esc(turn.error)}</p>`:`${turn.reply?.needs_review?'<p class="error">需人工复核</p>':''}${scores?`<p class="score">${esc(Number(scores.reduce((a,b)=>a+b,0).toFixed(8)))}分</p>`:''}${typeof turn.reply?.confidence==='number'?`<p class="confidence">${Math.round(turn.reply.confidence*100)}% · 置信度</p>`:''}${turn.reply?.student_answer?`<p class="reply-label">学生作答</p><p>${esc(turn.reply.student_answer)}</p>`:''}<p class="reply-label">评分依据</p><p>${esc(turn.reply?.feedback || '已收到回复')}</p>`;

@@ -370,7 +370,6 @@ function phaseText(phase,imageWait) {
   if(phase==='waiting_image'&&imageWait?.message)return imageWait.message;
   if(phase==='queued')return '等待阅卷资源…';
   if(phase==='ocr_recognition')return '正在识别学生作答…';
-  if(phase.startsWith('reflection_round_'))return `正在复核第 ${phase.split('_').at(-1)} 轮评分…`;
   if (/round_/.test(phase)) return `正在进行第 ${phase.split('_').at(-1)} 轮评分…`;
   return ({ waiting_image:'等待一张新的稳定答题图片…', grading:'AI 正在评分…', filling:'正在填写分数…', submitting:'正在触发提交…', waiting_next:'已触发提交，等待下一份…', interrupted:'任务已中断' })[phase] || '正在处理…';
 }
@@ -544,9 +543,8 @@ function reviewBelowChoicesFor(value) {
   if(reviewBelowChoices.some(([v])=>Number(v)===value))return reviewBelowChoices;
   return [...reviewBelowChoices,[String(value),`低于 ${Math.round(value*100)}%`]].sort((a,b)=>Number(a[0])-Number(b[0]));
 }
-// Both illustrations are decorative SVG: theme colors come from the panel variables,
-// so they follow light/dark tokens, and the global reduced-motion rule stops them.
-const scoringAnimReflection=`<figure class="scoring-anim scoring-anim-reflection" aria-hidden="true"><svg viewBox="0 0 240 64" preserveAspectRatio="xMinYMid meet" focusable="false"><g class="anim-card-group"><rect class="anim-card" x="6" y="8" width="54" height="48" rx="8"/><path class="anim-ink anim-card-line" d="M16 21h32"/><path class="anim-ink anim-card-line" d="M16 31h34"/><path class="anim-ink anim-card-line" d="M16 41h22"/></g><g class="anim-badge b1"><circle cx="88" cy="32" r="11"/><path class="anim-tick" d="M83 32.5l3.5 3.5 6-7"/></g><g class="anim-badge b2"><circle cx="124" cy="32" r="11"/><path class="anim-tick" d="M119 32.5l3.5 3.5 6-7"/></g><g class="anim-merge"><path d="M100 32h11"/><path d="M136 32h12"/></g><g class="anim-chip"><rect x="152" y="13" width="62" height="38" rx="11"/><text x="183" y="37.5" text-anchor="middle">6 分</text></g></svg></figure>`;
+// The illustration is decorative SVG: theme colors come from the panel variables,
+// so it follows light/dark tokens, and the global reduced-motion rule stops it.
 const scoringAnimOcr=`<figure class="scoring-anim scoring-anim-ocr" aria-hidden="true"><svg viewBox="0 0 240 64" preserveAspectRatio="xMinYMid meet" focusable="false"><g class="anim-photo"><rect class="anim-card" x="6" y="8" width="48" height="48" rx="8"/><circle class="anim-sun" cx="20" cy="21" r="3.5"/><path class="anim-ink anim-photo-line" d="M12 47l12-14 8 9 6-6 10 11"/></g><g class="anim-arrow a1"><path d="M62 32h16"/><path d="M73 27l5 5-5 5"/></g><g class="anim-lines"><rect class="anim-text-line t1" x="92" y="14" width="38" height="4" rx="2"/><rect class="anim-text-line t2" x="92" y="22" width="30" height="4" rx="2"/><rect class="anim-text-line t3" x="92" y="30" width="42" height="4" rx="2"/><rect class="anim-text-line t4" x="92" y="38" width="24" height="4" rx="2"/><rect class="anim-text-line t5" x="92" y="46" width="34" height="4" rx="2"/></g><g class="anim-arrow a2"><path d="M146 32h16"/><path d="M157 27l5 5-5 5"/></g><g class="anim-chip"><rect x="172" y="13" width="62" height="38" rx="11"/><text x="203" y="37.5" text-anchor="middle">6 分</text></g></svg></figure>`;
 function scoringSwitch(topic,title,description,input,animation) {
   return `<section class="grading-section scoring-toggle" data-topic="${topic}"><div class="scoring-toggle-head"><div class="scoring-toggle-copy"><h3>${title}</h3><p class="scoring-toggle-desc">${description}</p></div><label class="switch">${input}<span class="switch-track" aria-hidden="true"></span></label></div>${animation}</section>`;
@@ -554,7 +552,6 @@ function scoringSwitch(topic,title,description,input,animation) {
 function scoringModeFields(c) {
   return `<section class="grading-section scoring-topic" data-topic="rounds"><h3>每题评分次数</h3><div class="grading-fields">${selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']],{hideLabel:true})}</div></section>`+
     (Number(c.rounds)>1?`<section class="grading-section scoring-topic" data-topic="aggregation"><h3>多轮合分方式</h3><div class="grading-fields">${selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均'],['confidence','取置信度最高的分数']],{hideLabel:true})}</div></section>`:'')+
-    scoringSwitch('reflection','反思复评','每轮增加一次核对，以复评结果参与合分。',`<input type="checkbox" id="field-reflectionEnabled" data-field="reflectionEnabled" role="switch" aria-label="反思复评" ${c.reflectionEnabled?'checked':''}>`,scoringAnimReflection)+
     scoringSwitch('ocr','先识别文字后请求阅卷','先用识别模型转写学生作答，再按文字评分；关闭时直接看图评分。',`<input type="checkbox" id="field-ocrMode" data-ocr-mode role="switch" aria-label="先识别文字后请求阅卷" ${c.gradingMode==='ocr'?'checked':''}>`,scoringAnimOcr);
 }
 function reviewFields(c) {
@@ -563,14 +560,12 @@ function reviewFields(c) {
   // 不检查置信度时，如何处理及其全部依赖项都不出现。
   if(!(value>0))return floor;
   const policy=reviewPolicyOf(c),times=retryTimesOf(c);
-  const fallback=['trust','review','zero'].includes(c.retryFallback)?c.retryFallback:'review';
   const aggregation=['review','average','mode','confidence'].includes(c.retryAggregation)?c.retryAggregation:'mode';
   const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，第 1 次和这 ${times} 次一起按下面的方式合分。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
   return floor+
     selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
     (policy==='retry'?selectField('再请求几次评分','retryTimes',times,[[1,'1 次（共 2 次）'],[2,'2 次（共 3 次）'],[3,'3 次（共 4 次）'],[4,'4 次（共 5 次）'],[5,'5 次（共 6 次）']]):'')+
     (policy==='retry'?selectField('多轮合分方式','retryAggregation',aggregation,[['review','分差过大（大于满分的 50%）人工复核，否则取平均'],['average','取平均'],['mode','取众数（无众数取平均）'],['confidence','取置信度最高的一轮']]):'')+
-    (policy==='retry'?selectField('多轮后置信度仍很低','retryFallback',fallback,[['trust','直接相信AI'],['review','人工复核'],['zero','直接判0分']]):'')+
     `<p class="hint">${hint}</p>`;
 }
 function timingFields(c,withTimeout=false) {

@@ -19,7 +19,7 @@ export const DEFAULT_CONFIG = {
   apiKey: '', keyVersion: '', modelProfileId: '', ocrModelProfileId: '', requestTimeout: 240, cardDelay: 0, nextTimeout: 600, paperCount: '',
   rounds: 1, scoreTargets: [], imageTarget: null, submitTarget: null,
   subject:'', grade:'', questionType:'', examples:'', otherRequirements:'',
-  gradingMode:'image', reflectionEnabled:false, aggregation:'average',
+  gradingMode:'image', aggregation:'average',
   // Below this self-reported confidence the paper is handled by reviewPolicy:
   // ask a teacher, keep the answer, or ask the model again. 0 turns the check off.
   // The default is a 80% floor: anything less confident waits for a teacher.
@@ -30,8 +30,6 @@ export const DEFAULT_CONFIG = {
   // (the first one plus one more); 5 means six. The first answer always joins
   // the aggregation below.
   retryTimes: 2,
-  // When every attempt is still below the confidence floor: what to do then.
-  retryFallback: 'review',
   // How the first answer and all retries are combined: 'review' = stop for a
   // teacher when the total spread exceeds half the max score (otherwise average),
   // 'average' | 'mode' | 'confidence'.
@@ -121,7 +119,6 @@ export function validateScoringSettings(c) {
   // Tasks saved before these settings existed have no key at all. Any other
   // unusable value (blank, null, wrong word) is a real mistake and is rejected.
   if(!['review','trust','retry'].includes(c.reviewPolicy===undefined?'review':c.reviewPolicy)) throw new Error('人工复核方式应为请求复核、完全信任 AI 或再次尝试');
-  if(!['trust','review','zero'].includes(c.retryFallback===undefined?'review':c.retryFallback)) throw new Error('再次尝试后仍然偏低时的处理方式无效');
   if(!['review','average','mode','confidence'].includes(c.retryAggregation===undefined?'mode':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
   for (const [key, [min, maxValue]] of Object.entries(CONFIG_RANGES)) {
     if (String(c[key] ?? '').trim() === '') continue;
@@ -144,7 +141,7 @@ export function validateModelSettings(c, credentials=false) {
   }
 }
 
-export {buildPrompt,buildOcrPrompt,buildReflectionPrompt} from './prompts.js';
+export {buildPrompt,buildOcrPrompt} from './prompts.js';
 
 // Scan complete JSON objects while respecting strings and escaped quotes.
 export function jsonObjects(text) {
@@ -197,8 +194,7 @@ export function parseResult(text, c) {
   if (typeof v.student_answer !== 'string' || typeof v.feedback !== 'string' || !v.feedback.trim()) throw new Error('AI 回复缺少学生作答或有效评分理由');
   if(!v.student_answer.trim() && scores.some(score=>score!==0)) throw new Error('AI 将空白作答判为非零分，已停止，请人工核对');
   if (typeof v.confidence !== 'number' || !Number.isFinite(v.confidence) || v.confidence < 0 || v.confidence > 1) throw new Error('AI 返回的 confidence 应为 0～1 的数字');
-  return { student_answer: v.student_answer, feedback: v.feedback, scores, confidence: v.confidence, needs_review: false,
-    ...(typeof v.issues_with_previous_ai==='string' ? {issues_with_previous_ai:v.issues_with_previous_ai} : {}) };
+  return { student_answer: v.student_answer, feedback: v.feedback, scores, confidence: v.confidence, needs_review: false };
 }
 
 export function aggregateResults(results, c) {

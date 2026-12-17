@@ -4,7 +4,7 @@ import {resolveModelConfig,ocrConfig} from './models.js';
 // Fields that only change how the next paper is treated can be saved mid-run.
 // Review settings belong here: they are read per paper and never re-run a paper
 // that is already being graded.
-const liveFields=new Set(['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','maxScore','cardDelay','nextTimeout','reviewBelow','reviewPolicy','retryTimes','retryFallback','retryAggregation']);
+const liveFields=new Set(['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','maxScore','cardDelay','nextTimeout','reviewBelow','reviewPolicy','retryTimes','retryAggregation']);
 export const isLiveConfigUpdate=input=>Object.keys(input).every(key=>liveFields.has(key));
 
 const stable=value=>JSON.stringify(value,(_,v)=>v && !Array.isArray(v) && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
@@ -27,7 +27,7 @@ export async function connectionSignature(config){
 }
 // Only what decides whether this question is graded right: the question material,
 // the answer key, the criteria, the full score and the three page targets. Rounds,
-// aggregation, reflection and OCR mode are scoring preferences — the questionnaire
+// aggregation and OCR mode are scoring preferences — the questionnaire
 // edits them on its first page, so they must never discard a finished trial.
 const trialFields=['material','reference','rubric','maxScore','subject','grade','questionType','examples','otherRequirements','imageTarget','scoreTargets','submitTarget'];
 export async function trialSignature(config){

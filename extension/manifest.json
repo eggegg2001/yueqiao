@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "阅桥",
-  "version": "0.15.126",
+  "version": "0.15.127",
   "description": "选择网页原图与打分控件，在多个标签页独立运行 AI 阅卷任务。",
   "minimum_chrome_version": "120",
   "permissions": [

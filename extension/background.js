@@ -188,7 +188,7 @@ async function replaceModelProfile(old,replacement,profiles,currentId) {
   };
   return commit(0);
 }
-const settingFields=['gradingMode','requestTimeout','cardDelay','nextTimeout','rounds','reflectionEnabled','aggregation','reviewBelow','reviewPolicy','retryTimes','retryFallback','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','ocrApiKey','ocrKeyVersion','ocrModelScope'];
+const settingFields=['gradingMode','requestTimeout','cardDelay','nextTimeout','rounds','aggregation','reviewBelow','reviewPolicy','retryTimes','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','ocrApiKey','ocrKeyVersion','ocrModelScope'];
 async function defaultSettings(){return {...clone(DEFAULT_CONFIG),...(await chrome.storage.local.get('advancedSettings')).advancedSettings};}
 function publicSettings(config){const clean=Object.fromEntries(settingFields.filter(k=>!['ocrApiKey','ocrKeyVersion'].includes(k)).map(k=>[k,config[k]]));clean.hasOcrKey=Boolean(config.ocrApiKey);return clean;}
 async function rememberModelConnections(config) {
@@ -274,11 +274,11 @@ async function gradeWithConversation(task, image, signal, mode) {
         card:mode==='trial'?null:task.submitted+1,round,model:effective.model,stage:meta.stage,prompt:scrubSecrets(prompt,task.config),
         hasImage:Boolean(meta.image),imageHash:meta.image?image.hash:null,imageBytes:meta.image?image.bytes:0,state:'waiting',outcome:''};
       await savePaperTurn(task.id,image.recordId,turn);
-      await trace(task.id,'ai',meta.stage==='ocr'?'向 AI 发送识别请求':meta.stage==='reflection'?'向 AI 发送复评请求':'向 AI 发送评分请求',{轮次:round,阶段:meta.stage,模型:effective.model,方法:'POST',接口:sourceSummary(apiUrl(meta.config)),请求超时毫秒:Number(meta.config.requestTimeout)*1000,发送图片:Boolean(meta.image),imageHash:meta.image?image.hash:null,图片字节数:meta.image?image.bytes:0,图片格式:meta.image?image.mime:null,提示词字数:prompt.length,完整提示词:prompt},'start');
+      await trace(task.id,'ai',meta.stage==='ocr'?'向 AI 发送识别请求':'向 AI 发送评分请求',{轮次:round,阶段:meta.stage,模型:effective.model,方法:'POST',接口:sourceSummary(apiUrl(meta.config)),请求超时毫秒:Number(meta.config.requestTimeout)*1000,发送图片:Boolean(meta.image),imageHash:meta.image?image.hash:null,图片字节数:meta.image?image.bytes:0,图片格式:meta.image?image.mime:null,提示词字数:prompt.length,完整提示词:prompt},'start');
       await lock(task.id, async () => {
         const fresh = await getTask(task.id);
         fresh.conversation = [...(fresh.conversation || []),turn].slice(-6);
-        fresh.phase = meta.stage==='ocr'?'ocr_recognition':meta.stage==='reflection'?`reflection_round_${round}`:`${mode === 'trial' ? 'trial' : 'grading'}_round_${round}`;
+        fresh.phase = meta.stage==='ocr'?'ocr_recognition':`${mode === 'trial' ? 'trial' : 'grading'}_round_${round}`;
         fresh.updatedAt = Date.now(); await writeTask(fresh);
       });
     }, async (round, response) => {
@@ -640,7 +640,7 @@ async function launch(task, mode) {
     await stopPicking(task);
     const resuming=mode==='run'&&task.status==='paused'&&task.consoleRun?.mode==='run';
     if(!resuming)await patch(task.id,{consoleRun:{id:crypto.randomUUID(),mode,startedAt:Date.now()},consoleArchiveError:''});
-    await trace(task.id,'task',mode==='trial'?'开始试改':mode==='run'?'开始正式阅卷':'开始连接测试',{任务ID:task.id,标签页:task.tabId,页面:sourceSummary(task.url),模型:task.config.model,阅卷方式:task.config.gradingMode,满分:task.config.maxScore,轮次:task.config.rounds,复评:task.config.reflectionEnabled,合分:task.config.aggregation,提交间隔秒:task.config.cardDelay,等待下一题超时秒:task.config.nextTimeout,请求超时秒:task.config.requestTimeout},'start');
+    await trace(task.id,'task',mode==='trial'?'开始试改':mode==='run'?'开始正式阅卷':'开始连接测试',{任务ID:task.id,标签页:task.tabId,页面:sourceSummary(task.url),模型:task.config.model,阅卷方式:task.config.gradingMode,满分:task.config.maxScore,轮次:task.config.rounds,合分:task.config.aggregation,提交间隔秒:task.config.cardDelay,等待下一题超时秒:task.config.nextTimeout,请求超时秒:task.config.requestTimeout},'start');
     if(mode!=='test'){
       await syncMarks(task).catch(()=>{});
       // Starting a task explicitly selects its own floating view. Later background
@@ -905,7 +905,7 @@ function cleanConfig(input, existing) {
   delete config.rounding;
   delete config.limit;
   if('paperCount' in input)config.paperCount=String(input.paperCount??'').trim().slice(0,40);
-  for (const key of ['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','provider','baseUrl','model','gradingMode','aggregation','reviewPolicy','retryFallback','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','modelScope','ocrModelScope','modelProfileId','ocrModelProfileId']) if (key in input) config[key] = String(input[key]).slice(0, ['rubric','material','reference','examples','otherRequirements'].includes(key) ? 50000 : 2000);
+  for (const key of ['material','reference','rubric','examples','otherRequirements','subject','grade','questionType','provider','baseUrl','model','gradingMode','aggregation','reviewPolicy','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','modelScope','ocrModelScope','modelProfileId','ocrModelProfileId']) if (key in input) config[key] = String(input[key]).slice(0, ['rubric','material','reference','examples','otherRequirements'].includes(key) ? 50000 : 2000);
   for (const key of ['maxScore', 'rounds', 'requestTimeout', 'cardDelay', 'nextTimeout']) if (key in input) config[key] = ['maxScore','cardDelay','nextTimeout'].includes(key) && String(input[key] ?? '').trim()==='' ? '' : Number(input[key]);
   // A hand-edited or outdated value must not strand a run: clamp instead of storing it.
   if('retryTimes' in input){const times=Math.round(Number(input.retryTimes));config.retryTimes=Number.isFinite(times)?Math.min(5,Math.max(1,times)):1;}
@@ -917,7 +917,6 @@ function cleanConfig(input, existing) {
     const field=ocr?'ocrModelProfileId':'modelProfileId';
     if(!(field in input)&&!sameModelConnection(ocr?ocrConfig(config):config,ocr?ocrConfig(existing):existing))config[field]='';
   }
-  if(typeof input.reflectionEnabled==='boolean')config.reflectionEnabled=input.reflectionEnabled;
   if('reviewBelow' in input){const value=Number(input.reviewBelow);config.reviewBelow=Number.isFinite(value)?Math.min(1,Math.max(0,value)):0;}
   return config;
 }

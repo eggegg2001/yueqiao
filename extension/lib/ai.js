@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -96,14 +96,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   const scoreOnce=async()=>{
     round++;
     const response=await exchange(round,buildPrompt(config,round,studentText),{stage:'grading',config,image:scoringImage});
-    let result={...checkTranscript(parseResult(response.text,config)),usage:response.usage};
-    if(config.reflectionEnabled) {
-      const reviewed=await exchange(round,buildReflectionPrompt(config,round,response.text,studentText),{stage:'reflection',config,image:scoringImage});
-      const final=checkTranscript(parseResult(reviewed.text,config));
-      if(!final.issues_with_previous_ai?.trim()) throw new Error('复评回复缺少有效的核对结论');
-      result={...final,usage:reviewed.usage,initial:result};
-    }
-    return result;
+    return {...checkTranscript(parseResult(response.text,config)),usage:response.usage};
   };
   const withText=result=>studentText!==null?{...result,ocrText:studentText}:result;
   const results = [];
@@ -145,11 +138,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   // 'review' already checked the spread; when it passes, average like before.
   const result=withText(aggregateResults(combined,{...config,aggregation:aggregation==='review'?'average':aggregation}));
   if(!(result.confidence<floor)) return result;
-  // Every attempt was still below the floor: apply the configured fallback.
-  const fallback=config.retryFallback||'review';
-  if(fallback==='trust') return result;
-  if(fallback==='zero') return withText({...result,scores:(config.scoreTargets||[]).map(()=>0),
-    feedback:`置信度持续偏低，按你的设置尝试 ${combined.length} 次后直接判 0 分。\n\n${result.feedback}`,fallback:'zero'});
+  // Every attempt was still below the floor: leave the paper for a teacher.
   const reason=`模型自报置信度 ${percent(result.confidence)}，低于你设定的 ${percent(floor)}，已尝试 ${combined.length} 次仍然偏低，未填分。`;
   throw new ManualReviewError(reason,lowDetail(result,reason));
 }
