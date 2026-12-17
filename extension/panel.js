@@ -252,7 +252,7 @@ function ocrSettings(c) {
 function settingsDefaultsConfig() {return {...DEFAULT_CONFIG,...state.settings,...edits};}
 function defaultScoringSettings() {
   const c=settingsDefaultsConfig();
-  return `<section class="group-card"><h2 class="grading-title">默认评分设置</h2><p class="group-description">新建任务时套用这些默认值；单个任务里还可以再改。时间设置同样会作为新任务的初始值。</p>${scoringControls(c)}</section>`;
+  return scoringControls(c);
 }
 function savedConnections(c) {
   const profiles=state.modelProfiles || [];
@@ -586,7 +586,7 @@ function scoringControls(c) {
 }
 // 评分设置 is its own page: it changes how every paper is graded, not which model is used.
 function scoringSheet(c) {
-  return `<section class="group-card"><h2 class="grading-title">评分设置</h2>${scoringControls(c)}</section>`;
+  return scoringControls(c);
 }
 function countField(c){
   const countKey=taskNow()?.restartPlan?'restartCount':'paperCount';

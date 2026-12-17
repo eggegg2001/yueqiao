@@ -767,6 +767,8 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .task-name-row { display:flex; align-items:center; flex-wrap:wrap; gap:4px 0; }
 /* 0.15.124: 评分设置里每一类内容是一块。 */
 .scoring-block { padding:16px; border-radius:12px; background:var(--surface); }
+#sheet-body > .scoring-block:first-child { margin-block-start:4px; }
+.settings-page #settings-panel > .scoring-block:first-child { margin-block-start:0; }
 .scoring-block + .scoring-block { margin-block-start:12px; }
 .scoring-block > .grading-section { margin-block-start:16px; }
 .scoring-block > .grading-section:first-of-type { margin-block-start:0; }
