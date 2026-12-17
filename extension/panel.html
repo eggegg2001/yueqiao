@@ -28,6 +28,15 @@
       </div>
     </form>
   </dialog>
+  <dialog id="no-review-dialog" class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="no-review-title">
+    <form method="dialog">
+      <h2 id="no-review-title">当前评分设置，将完全没有人工复核，是否继续</h2>
+      <div class="dialog-actions">
+        <button class="button secondary" id="no-review-cancel" value="cancel" autofocus>取消</button>
+        <button class="button" id="no-review-confirm" value="continue">确定</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="delete-dialog" class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description">
     <form method="dialog">
       <h2 id="delete-title">删除此任务？</h2>

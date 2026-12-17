@@ -222,7 +222,7 @@ test('an identical prior image remains protected even if a different node or URL
 });
 import {connectionSignature,trialSignature,updateValidation} from '../extension/lib/validation.js';
 import {defaultTaskName,validateTaskName} from '../extension/lib/task-names.js';
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, validateScoringSettings, redact } from '../extension/lib/core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, jsonObjects, parseResult, validateScores, aggregateResults, validateConfig, validateModelSettings, validateScoringSettings, neverReviews, redact } from '../extension/lib/core.js';
 const config = { ...DEFAULT_CONFIG, maxScore:10, reference:'参考答案', rubric:'观点 4 分，分析 6 分', model:'vision-test', apiKey:'test-key', imageTarget:{}, scoreTargets:[{}], submitTarget:{} };
 const good = { student_answer:'他说："{并非指令}"。', feedback:'观点完整，分析缺一个要点。', scores:[8], confidence:.9, needs_review:false };
 
@@ -427,7 +427,7 @@ test('cardDelay accepts zero through fifty-nine and the new review fields reject
   assert.equal(DEFAULT_CONFIG.retryTimes,2);
   assert.equal('retryFallback' in DEFAULT_CONFIG,false,'the multi-round fallback setting is gone');
   assert.equal('reflectionEnabled' in DEFAULT_CONFIG,false,'reflection is gone');
-  assert.equal(DEFAULT_CONFIG.retryAggregation,'mode');
+  assert.equal(DEFAULT_CONFIG.retryAggregation,'modeReview','modeReview (mode, tie pauses for review) is the default');
   for(const reviewPolicy of ['review','trust','retry'])assert.doesNotThrow(()=>validateConfig({...config,reviewPolicy}));
   assert.doesNotThrow(()=>validateConfig({...config,retryFallback:'trust',reflectionEnabled:true}),'old saved tasks carrying removed keys still validate');
   for(const retryAggregation of ['review','average','mode','modeReview','confidence'])assert.doesNotThrow(()=>validateConfig({...config,retryAggregation}));
@@ -487,15 +487,30 @@ test('one retry above the floor is combined with the first answer and continues 
 
 test('retries that stay below the floor fill the aggregated score instead of pausing for review', async () => {
   await withGradeStub([lowResult,{...lowResult,scores:[5],confidence:.3}],async stub=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1},gradedImage,new AbortController().signal);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1,retryAggregation:'mode'},gradedImage,new AbortController().signal);
     assert.deepEqual(result.scores,[6.5],'no unique mode falls back to the average');
     assert.ok(Math.abs(result.confidence-.36)<1e-9);
     assert.equal(stub.calls.length,2);
   });
-  // 默认设置：再次尝试 2 次、取众数（无众数取平均）。即使三轮置信度都很低也不复核。
+  // 再次尝试 2 次、取众数（无众数取平均）时，三轮置信度都很低也不复核。
   await withGradeStub([.3,.2,.1].map(confidence=>({...good,scores:[7],confidence,student_answer:'同一份作答'})),async stub=>{
     const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'mode'},gradedImage,new AbortController().signal);
     assert.deepEqual(result.scores,[7]);
+    assert.equal(stub.calls.length,3);
+  });
+  // 默认设置是取众数（没有众数就复核）：有唯一众数取众数，三轮并列则暂停。
+  await withGradeStub([8,6,6].map((score,index)=>({...good,scores:[score],confidence:index?0.85:0.75,student_answer:'同一份作答'})),async stub=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[6]);
+    assert.equal(result.aggregation,'modeReview');
+    assert.equal(stub.calls.length,3);
+  });
+  await withGradeStub([8,6,7].map((score,index)=>({...good,scores:[score],confidence:index?0.85:0.75,student_answer:'同一份作答'})),async stub=>{
+    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:2},gradedImage,new AbortController().signal),error=>{
+      assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
+      assert.match(error.review.reason,/没有唯一众数/);
+      return true;
+    });
     assert.equal(stub.calls.length,3);
   });
 });
@@ -515,6 +530,18 @@ test('modeReview takes the unique mode and pauses only when a score box has no u
     });
     assert.equal(stub.calls.length,3);
   });
+});
+
+test('neverReviews tells the panel when the scoring settings can never pause for manual review', () => {
+  const base={...config,reviewBelow:.8,reviewPolicy:'retry',retryAggregation:'modeReview'};
+  assert.equal(neverReviews(base),false,'the default modeReview still pauses on a tie');
+  assert.equal(neverReviews({...base,retryAggregation:'review'}),false,'the spread review still pauses');
+  assert.equal(neverReviews({...base,reviewPolicy:'review'}),false,'review policy still pauses');
+  for(const patch of [{reviewBelow:0},{reviewPolicy:'trust'},{retryAggregation:'average'},{retryAggregation:'mode'},{retryAggregation:'confidence'}]){
+    assert.equal(neverReviews({...base,...patch}),true,JSON.stringify(patch));
+  }
+  assert.equal(neverReviews({...base,reviewPolicy:'review',reviewBelow:0}),true,'0 turns the confidence check off');
+  assert.equal(neverReviews(undefined),false,'missing settings fall back to the default');
 });
 
 test('several retries with average keep decimals, average the confidence and one student answer', async () => {

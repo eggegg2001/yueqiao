@@ -33,7 +33,8 @@ export const DEFAULT_CONFIG = {
   // How the first answer and all retries are combined: 'review' = stop for a
   // teacher when the total spread exceeds half the max score (otherwise average),
   // 'average' | 'mode' | 'modeReview' (mode, or stop when no unique mode) | 'confidence'.
-  retryAggregation: 'mode',
+  // The default is modeReview: take the mode, and let a teacher decide a tie.
+  retryAggregation: 'modeReview',
   ocrProvider:'qwen', ocrBaseUrl:PROVIDERS.qwen.url, ocrModel:PROVIDERS.qwen.model, ocrApiKey:'', ocrKeyVersion:'',
 };
 
@@ -109,6 +110,21 @@ export function validateConfig(c,{runtime=true}={}) {
   }
 }
 
+// True when the current scoring settings can never pause a paper for manual
+// review: the confidence floor is off, the model is fully trusted, or retries
+// end with an aggregation that never stops (average / mode / confidence). A model
+// asking for review itself (needs_review) is not a setting and is not covered.
+export function neverReviews(c) {
+  const config = { ...DEFAULT_CONFIG, ...(c || {}) };
+  const floor = Number(config.reviewBelow || 0);
+  if (!(floor > 0)) return true;
+  const policy = config.reviewPolicy || 'review';
+  if (policy === 'trust') return true;
+  if (policy !== 'retry') return false;
+  const aggregation = config.retryAggregation || 'modeReview';
+  return aggregation !== 'review' && aggregation !== 'modeReview';
+}
+
 // Scoring preferences are also saved as defaults for new tasks, where targets
 // and criteria are absent. Blank timing fields mean "not filled in yet".
 export function validateScoringSettings(c) {
@@ -119,7 +135,7 @@ export function validateScoringSettings(c) {
   // Tasks saved before these settings existed have no key at all. Any other
   // unusable value (blank, null, wrong word) is a real mistake and is rejected.
   if(!['review','trust','retry'].includes(c.reviewPolicy===undefined?'review':c.reviewPolicy)) throw new Error('人工复核方式应为请求复核、完全信任 AI 或再次尝试');
-  if(!['review','average','mode','modeReview','confidence'].includes(c.retryAggregation===undefined?'mode':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
+  if(!['review','average','mode','modeReview','confidence'].includes(c.retryAggregation===undefined?'modeReview':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
   for (const [key, [min, maxValue]] of Object.entries(CONFIG_RANGES)) {
     if (String(c[key] ?? '').trim() === '') continue;
     if (!Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);

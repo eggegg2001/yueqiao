@@ -145,14 +145,24 @@ async function focusTaskPage(task) {
   await chrome.tabs.update(tab.id, { active: true });
   await chrome.windows.update(tab.windowId, { focused: true });
 }
+// A task tab only counts as a grading page while it is still on the task's own
+// site. An ordinary page that happens to share the tab id must not highlight.
+function taskOnTab(task, tab) {
+  if (!tab || task.tabId !== tab.id || task.tabClosed || task.deletedAt) return false;
+  const url = tab.url || tab.pendingUrl;
+  if (!canGrade(url)) return false;
+  try { return new URL(url).origin === task.origin; } catch { return false; }
+}
 async function notifyTaskTab(tabId){
   try{
     if(lastAutoActivation?.tabId===tabId&&Date.now()-lastAutoActivation.at<2000)return;
     await ready;
-    const task=(await listTaskSummaries()).filter(item=>item.tabId===tabId).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
-    if(!task)return;
-    // Nobody may be listening; a closed panel is not an error.
-    await chrome.runtime.sendMessage({type:'TASK_TAB_ACTIVATED',id:task.id});
+    const tab=await chrome.tabs.get(tabId).catch(()=>null);
+    if(!tab?.active)return;
+    const task=(await listTaskSummaries()).filter(item=>taskOnTab(item,tab)).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+    // Nobody may be listening; a closed panel is not an error. Send null when
+    // the active tab is not a task page so the list clears its highlight.
+    await chrome.runtime.sendMessage({type:'TASK_TAB_ACTIVATED',id:task?.id||null});
   }catch{}
 }
 const clone = value => structuredClone(value);
@@ -1297,7 +1307,7 @@ async function handle(message, sender) {
     case 'ACTIVE_TASK_TAB': {
       const tab=await currentPage().catch(()=>null);
       if(!tab)return {id:null};
-      const task=(await listTaskSummaries()).filter(item=>item.tabId===tab.id&&!item.deletedAt).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+      const task=(await listTaskSummaries()).filter(item=>taskOnTab(item,tab)).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
       return {id:task?.id||null};
     }
     case 'FOCUS_TAB': {
@@ -1328,6 +1338,7 @@ chrome.tabs.onActivated.addListener(({tabId}) => void notifyTaskTab(tabId));
 chrome.tabs.onActivated.addListener(async()=>{await ready;await silenceAlarmOnActiveTab();});
 chrome.tabs.onUpdated.addListener((id, changes) => {
   if (changes.url || changes.title || changes.status === 'complete') notifyPageChanged();
+  if (changes.url) void notifyTaskTab(id);
   if(changes.status==='complete')void (async()=>{
     await ready;
     const task=await marksOwner(id);
@@ -1339,7 +1350,10 @@ chrome.windows.onFocusChanged.addListener(async id => {
   const window = await chrome.windows.get(id).catch(() => null);
   if (window?.type === 'normal') await chrome.storage.session.set({ browserWindowId: id });
   notifyPageChanged();
-  await ready;await silenceAlarmOnActiveTab();
+  await ready;
+  const [tab]=await chrome.tabs.query({windowId:id,active:true}).catch(()=>[]);
+  if(tab)await notifyTaskTab(tab.id);
+  await silenceAlarmOnActiveTab();
 });
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== 'watchdog') return;

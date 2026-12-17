@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, PROVIDERS, apiUrl, validateModelSettings } from './lib/core.js';
+import { DEFAULT_CONFIG, PROVIDERS, apiUrl, validateModelSettings, neverReviews } from './lib/core.js';
 import { modelsFor, imageCapable, requiresKey, ocrConfig, modelScope, resolveModelConfig } from './lib/models.js';
 import {createTaskMotion,reducedMotion,appear} from './lib/motion.js';
 import {restartCount,taskProgress} from './lib/task-run.js';
@@ -190,6 +190,14 @@ function confirmFinish(task) {
   return new Promise(resolve=>{
     dialog.addEventListener('close',()=>resolve(dialog.returnValue==='finish'),{once:true});
     dialog.showModal();document.querySelector('#finish-cancel').focus();
+  });
+}
+function confirmNoReview() {
+  const dialog=document.querySelector('#no-review-dialog');
+  dialog.returnValue='';
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue==='continue'),{once:true});
+    dialog.showModal();document.querySelector('#no-review-cancel').focus();
   });
 }
 function field(label, key, value, options = {}) {
@@ -560,7 +568,7 @@ function reviewFields(c) {
   // 不检查置信度时，如何处理及其全部依赖项都不出现。
   if(!(value>0))return floor;
   const policy=reviewPolicyOf(c),times=retryTimesOf(c);
-  const aggregation=['review','average','mode','modeReview','confidence'].includes(c.retryAggregation)?c.retryAggregation:'mode';
+  const aggregation=['review','average','mode','modeReview','confidence'].includes(c.retryAggregation)?c.retryAggregation:'modeReview';
   const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，第 1 次和这 ${times} 次一起按下面的方式合分。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
   return floor+
     selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
@@ -1182,9 +1190,9 @@ async function action(name, node) {
     quickEdit=null;sheet=null;taskNameDraft=null;currentId=id;edits={};
     const task=await loadTaskForOpening(id),wizardStep=openingWizardStep(task);
     step=wizardStep??savedWizardStep(task);view=wizardStep===null?'monitor':'wizard';
-    render();await bridge({type:'FOCUS_TAB',id});await refresh(true);return;
+    render();await bridge({type:'FOCUS_TAB',id});markActiveTabTask(id);await refresh(true);return;
   }
-  if (name === 'focus') { const result=await bridge({ type:'FOCUS_TAB', id });if(result?.alreadyCurrent)toast('已在此标签页');await refresh(true);return; }
+  if (name === 'focus') { const result=await bridge({ type:'FOCUS_TAB', id });if(result?.alreadyCurrent)toast('已在此标签页');markActiveTabTask(id);await refresh(true);return; }
   if(name==='restart'){
     clearTimeout(sheetSaveTimer);
     const task=await bridge({type:'PREPARE_RESTART',id});
@@ -1302,6 +1310,7 @@ async function action(name, node) {
       }
     }
     validateStep(task,6);
+    if(neverReviews(task.config)&&!await confirmNoReview())return;
     try { await bridge({ type:'START', id }); }
     catch(error) {
       if(/识别模型|连接测试/.test(error.message)){await openAiForRepair(error.message,/识别模型/.test(error.message)?'ocr':'scoring');return;}
@@ -1318,6 +1327,7 @@ async function action(name, node) {
         currentId=id;edits={};taskNameDraft=null;view='wizard';step=index;await loadKeys(id);await save(index);render();throw error;
       }
     }
+    if(t?.status!=='paused'&&neverReviews(t?.config)&&!await confirmNoReview())return;
     try{await bridge({type:'START',id});}
     catch(error){
       if(/识别模型|连接测试/.test(error.message)){currentId=id;edits={};taskNameDraft=null;view='wizard';step=6;await loadKeys(id);render();await openAiForRepair(error.message,/识别模型/.test(error.message)?'ocr':'scoring');return;}
@@ -1678,7 +1688,7 @@ const paint=render;
 render=()=>{paint();silenceReview();};
 await refresh(true);
 // 打开面板时先问一次当前激活的是哪个任务的阅卷标签页，用来在列表里高亮它。
-void bridge({type:'ACTIVE_TASK_TAB'}).then(result=>{if(result?.id)markActiveTabTask(result.id);}).catch(()=>{});
+void bridge({type:'ACTIVE_TASK_TAB'}).then(result=>{markActiveTabTask(result?.id||null);}).catch(()=>{});
 // A notification or a badged icon says which paper to open; use it once.
 try{
   const {pendingReviewTask}=await chrome.storage.local.get('pendingReviewTask');

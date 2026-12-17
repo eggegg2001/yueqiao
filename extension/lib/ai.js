@@ -122,7 +122,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   const answer=combined[0].student_answer;
   // 多轮合分只看每轮的分数和置信度。同一张图片多识别几次，文字略有出入是正常的，
   // 不做一致性校验；记录里取第一轮的文字，各轮原文保留在 rounds 里。
-  const aggregation=config.retryAggregation||'mode';
+  const aggregation=config.retryAggregation||'modeReview';
   const totalOf=result=>result.scores.reduce((sum,value)=>sum+value,0);
   const rounds=combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}));
   const retryDetail=reason=>({reason,scores:combined.at(-1).scores,confidence:final.confidence,student_answer:answer,
