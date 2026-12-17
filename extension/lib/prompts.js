@@ -11,7 +11,7 @@ export function buildPrompt(config, round = 1, studentText = null) {
     context,
     `【题目材料】\n${config.material?.trim() || '未单独提供。图片中有题干时可阅读题干，但不要把它记为学生作答；信息不足时交给教师处理。'}`,
     `【参考答案】\n${config.reference?.trim() || '未提供。'}`,
-    `【评分标准】\n${config.rubric.trim()}`,
+    config.rubric?.trim()?`【评分标准】\n${config.rubric.trim()}`:'【评分标准】\n未单独提供。请主要依据参考答案、题目材料与补充要求评分；若信息不足以判断，降低置信度。',
     config.examples?.trim()?`【评价示例】\n${config.examples.trim()}\n这部分用于解释评分尺度，不是待批改答卷。`:'',
     config.otherRequirements?.trim()?`【补充要求】\n${config.otherRequirements.trim()}`:'',
     input,

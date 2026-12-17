@@ -16,8 +16,25 @@ import {playReviewAlert,stopReviewAlert,showReviewBadge,clearReviewBadge,blinkRe
 // The alarm belongs to the extension chrome, not to the panel: the sidebar can be
 // closed or the tab in the background when a paper stops for review.
 const reviewAlarms=new Set(), silencedReviews=new Set();
+// 老师已经在那张答题卡所在的阅卷标签页上时，复核提示音直接不响：不用在阅桥里
+// 打开任务，也不需要点任何按钮。
+async function taskTabIsActive(task){
+  try{
+    const tab=await chrome.tabs.get(task.tabId);
+    if(!tab?.active)return false;
+    const win=await chrome.windows.get(tab.windowId);
+    return Boolean(win?.focused);
+  }catch{return false;}
+}
+async function silenceAlarmOnActiveTab(){
+  if(!reviewAlarms.size)return;
+  const tab=await currentPage().catch(()=>null);
+  if(!tab)return;
+  for(const task of await allTasks()) if(reviewAlarms.has(task.id)&&task.tabId===tab.id) await stopReviewAlarm(task.id);
+}
 async function startReviewAlarm(task,detail){
   reviewAlarms.add(task.id);
+  if(await taskTabIsActive(task)){silencedReviews.add(task.id);return;}
   void notifyReview(task.id,'需要人工复核',`任务「${task.name}」有一份答卷没有填分，打开阅桥核对。`);
   if(silencedReviews.has(task.id))return;
   void blinkReviewBadge();
@@ -287,7 +304,8 @@ async function saveReviewRecord(task,image,mode,detail){
   const record={mode,id:image.recordId,at:Date.now(),imageHash:image.hash,maxScore:task.config.maxScore,
     hasArchive:Boolean(image.recordId),
     result:{scores:Array.isArray(detail?.scores)?detail.scores:[],confidence:typeof detail?.confidence==='number'?detail.confidence:null,
-      student_answer:detail?.student_answer||'',feedback:detail?.reason||'',needs_review:true},
+      student_answer:detail?.student_answer||'',feedback:detail?.reason||'',needs_review:true,
+      ...(Array.isArray(detail?.rounds)?{rounds:detail.rounds,aggregation:task.config.retryAggregation}:{})},
     submissionState:'review'};
   await saveRecord(task.id,record,index);
   await patch(task.id,{historyCount:index,historyVersion:1,history:[...(latest.history||[]),record].slice(-3),
@@ -295,7 +313,7 @@ async function saveReviewRecord(task,image,mode,detail){
 }
 function publicTask(task) {
   const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,...snapshot}=task;
-  const clean=clone(snapshot);clean.history=(clean.history||[]).slice(-3).map(record=>({...record,...(record.result?{result:{scores:record.result.scores||[]}}:{})}));clean.config.hasKey=Boolean(clean.config.apiKey);clean.config.hasOcrKey=Boolean(clean.config.ocrApiKey);
+  const clean=clone(snapshot);clean.history=(clean.history||[]).slice(-3).map(record=>({...record,...(record.result?{result:{scores:record.result.scores||[],...(Array.isArray(record.result.rounds)?{rounds:record.result.rounds,aggregation:record.result.aggregation,confidenceRound:record.result.confidenceRound}:{})}}:{})}));clean.config.hasKey=Boolean(clean.config.apiKey);clean.config.hasOcrKey=Boolean(clean.config.ocrApiKey);
   for(const key of ['apiKey','keyVersion','ocrApiKey','ocrKeyVersion'])delete clean.config[key];
   return clean;
 }
@@ -1256,6 +1274,12 @@ async function handle(message, sender) {
       return {removed};
     });
     case 'SHOW_MARKS': { await syncMarks(await getTask(message.id));return; }
+    case 'ACTIVE_TASK_TAB': {
+      const tab=await currentPage().catch(()=>null);
+      if(!tab)return {id:null};
+      const task=(await listTaskSummaries()).filter(item=>item.tabId===tab.id&&!item.deletedAt).sort((a,b)=>b.updatedAt-a.updatedAt)[0];
+      return {id:task?.id||null};
+    }
     case 'FOCUS_TAB': {
       const task=await getTask(message.id);
       const tab=await chrome.tabs.get(task.tabId).catch(()=>null);
@@ -1281,6 +1305,7 @@ chrome.tabs.onActivated.addListener(notifyPageChanged);
 // Switching to a task's own page is how a teacher returns to a task, so tell the
 // panel which task now owns the active tab.
 chrome.tabs.onActivated.addListener(({tabId}) => void notifyTaskTab(tabId));
+chrome.tabs.onActivated.addListener(async()=>{await ready;await silenceAlarmOnActiveTab();});
 chrome.tabs.onUpdated.addListener((id, changes) => {
   if (changes.url || changes.title || changes.status === 'complete') notifyPageChanged();
   if(changes.status==='complete')void (async()=>{
@@ -1294,6 +1319,7 @@ chrome.windows.onFocusChanged.addListener(async id => {
   const window = await chrome.windows.get(id).catch(() => null);
   if (window?.type === 'normal') await chrome.storage.session.set({ browserWindowId: id });
   notifyPageChanged();
+  await ready;await silenceAlarmOnActiveTab();
 });
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== 'watchdog') return;

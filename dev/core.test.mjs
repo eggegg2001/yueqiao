@@ -419,13 +419,13 @@ test('cardDelay accepts zero through fifty-nine and the new review fields reject
   assert.equal(DEFAULT_CONFIG.cardDelay,0,'the default interval is now zero seconds');
   for(const cardDelay of [0,.5,58.5,59])assert.doesNotThrow(()=>validateConfig({...config,cardDelay}));
   for(const cardDelay of [-1,-.5,59.5,60,NaN])assert.throws(()=>validateConfig({...config,cardDelay}),`cardDelay ${cardDelay}`);
-  assert.equal(DEFAULT_CONFIG.reviewPolicy,'review');
-  assert.equal(DEFAULT_CONFIG.retryTimes,1);
+  assert.equal(DEFAULT_CONFIG.reviewPolicy,'retry');
+  assert.equal(DEFAULT_CONFIG.retryTimes,2);
   assert.equal(DEFAULT_CONFIG.retryFallback,'review');
-  assert.equal(DEFAULT_CONFIG.retryAggregation,'average');
+  assert.equal(DEFAULT_CONFIG.retryAggregation,'mode');
   for(const reviewPolicy of ['review','trust','retry'])assert.doesNotThrow(()=>validateConfig({...config,reviewPolicy}));
   for(const retryFallback of ['trust','review','zero'])assert.doesNotThrow(()=>validateConfig({...config,retryFallback}));
-  for(const retryAggregation of ['review','average','mode'])assert.doesNotThrow(()=>validateConfig({...config,retryAggregation}));
+  for(const retryAggregation of ['review','average','mode','confidence'])assert.doesNotThrow(()=>validateConfig({...config,retryAggregation}));
   for(const reviewPolicy of ['',null,'auto','RETRY','yes'])assert.throws(()=>validateConfig({...config,reviewPolicy}),`reviewPolicy ${reviewPolicy}`);
   for(const retryFallback of ['',null,'average','0',0])assert.throws(()=>validateConfig({...config,retryFallback}),`retryFallback ${retryFallback}`);
   for(const retryAggregation of ['',null,'median','mean','review '])assert.throws(()=>validateConfig({...config,retryAggregation}),`retryAggregation ${retryAggregation}`);
@@ -468,11 +468,12 @@ test('reviewPolicy review pauses with the scores, confidence, answer and thresho
   });
 });
 
-test('one retry above the floor is used as the answer and continues the round callbacks', async () => {
+test('one retry above the floor is combined with the first answer and continues the round callbacks', async () => {
   await withGradeStub([lowResult,confidentResult],async stub=>{
     const rounds=[];
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1,retryFallback:'review'},gradedImage,new AbortController().signal,round=>rounds.push(round));
-    assert.deepEqual(result.scores,[6]);assert.equal(result.confidence,.95);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1,retryAggregation:'average',retryFallback:'trust'},gradedImage,new AbortController().signal,round=>rounds.push(round));
+    assert.deepEqual(result.scores,[7],'the first answer and the retry are averaged');
+    assert.ok(Math.abs(result.confidence-.685)<1e-9);
     assert.deepEqual(rounds,[1,2],'the retry is announced as the next round');
     assert.match(stub.calls[1].prompt,/第 2 次/,'the request says which round it is');
     assert.equal(stub.calls.length,2);
@@ -482,15 +483,16 @@ test('one retry above the floor is used as the answer and continues the round ca
 test('one retry that stays below the floor follows each of the three fallbacks', async () => {
   await withGradeStub([lowResult,{...lowResult,scores:[5],confidence:.3}],async()=>{
     const trusted=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:1,retryFallback:'trust'},gradedImage,new AbortController().signal);
-    assert.deepEqual(trusted.scores,[5]);assert.equal(trusted.confidence,.3);
+    assert.deepEqual(trusted.scores,[6.5],'the mean of 8 and 5 is kept when trusting');
+    assert.ok(Math.abs(trusted.confidence-.36)<1e-9);
   });
   const twoBoxes={...floorConfig,scoreTargets:[{},{}]};
   const lowTwo={...good,scores:[4,3],confidence:.42},retryTwo={...good,scores:[5,4],confidence:.3};
   await withGradeStub([lowTwo,retryTwo],async()=>{
     const zeroed=await grade({...twoBoxes,reviewPolicy:'retry',retryTimes:1,retryFallback:'zero'},gradedImage,new AbortController().signal);
     assert.deepEqual(zeroed.scores,[0,0],'every score box is zeroed');
-    assert.equal(zeroed.confidence,.3,'the confidence the model did give is kept');
-    assert.ok(zeroed.feedback.startsWith('置信度持续偏低，按你的设置第二次尝试后直接判 0 分。'),zeroed.feedback);
+    assert.ok(Math.abs(zeroed.confidence-.36)<1e-9,'the confidence the model did give is kept');
+    assert.ok(zeroed.feedback.startsWith('置信度持续偏低，按你的设置尝试 2 次后直接判 0 分。'),zeroed.feedback);
   });
   await withGradeStub([lowResult,{...lowResult,confidence:.3}],async()=>{
     await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:1,retryFallback:'review'},gradedImage,new AbortController().signal),{code:'MANUAL_REVIEW_REQUIRED'});
@@ -502,7 +504,7 @@ test('several retries with average keep decimals, average the confidence and one
   // floor counts as confident and would stop before any retry.
   const answers=[8,6,7,5].map((score,index)=>({...good,scores:[score],confidence:[.75,.6,.7,.55][index],student_answer:'同一份作答'}));
   await withGradeStub(answers,async stub=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'average'},gradedImage,new AbortController().signal);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'average',retryFallback:'trust'},gradedImage,new AbortController().signal);
     assert.equal(stub.calls.length,4,'the first round plus three retries');
     assert.deepEqual(result.scores,[6.5]);
     assert.ok(Math.abs(result.confidence-.65)<1e-9,'the confidence is the average of the four readings');
@@ -512,12 +514,22 @@ test('several retries with average keep decimals, average the confidence and one
 
 test('mode takes the unique per-box mode and falls back to the average on a tie', async () => {
   await withGradeStub([8,6,6,6].map(score=>({...good,scores:[score],confidence:.3,student_answer:'同一份作答'})),async()=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'mode'},gradedImage,new AbortController().signal);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'mode',retryFallback:'trust'},gradedImage,new AbortController().signal);
     assert.deepEqual(result.scores,[6]);
   });
   await withGradeStub([8,6,6,8].map(score=>({...good,scores:[score],confidence:.3,student_answer:'同一份作答'})),async()=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'mode'},gradedImage,new AbortController().signal);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:3,retryAggregation:'mode',retryFallback:'trust'},gradedImage,new AbortController().signal);
     assert.deepEqual(result.scores,[7],'no unique mode falls back to the average');
+  });
+});
+
+test('confidence aggregation takes the whole result of the most confident round', async () => {
+  const rows=[[6,.5],[9,.9],[4,.7]].map(([score,confidence],index)=>({...good,scores:[score],confidence,student_answer:'同一份作答',feedback:`第${index+1}次理由`}));
+  await withGradeStub(rows,async()=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'confidence'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[9],'scores come from the 90% round');
+    assert.equal(result.confidence,.9);
+    assert.equal(result.confidenceRound,2);
   });
 });
 
@@ -530,15 +542,28 @@ test('review aggregation pauses only when the totals spread beyond half the maxi
     });
   });
   await withGradeStub([10,5,5].map(score=>({...good,scores:[score],confidence:.3,student_answer:'同一份作答'})),async()=>{
-    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'review'},gradedImage,new AbortController().signal);
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'review',retryFallback:'trust'},gradedImage,new AbortController().signal);
     assert.deepEqual(result.scores,[6.66666667],'a five-point spread is not more than half of ten');
   });
 });
 
-test('retries that read different student answers stop instead of silently picking one', async () => {
+test('retries that read clearly different student answers pause for a teacher instead of silently picking one', async () => {
   const rows=['甲','乙','甲'].map(answer=>({...good,scores:[8],confidence:.3,student_answer:answer}));
   await withGradeStub(rows,async()=>{
-    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'average'},gradedImage,new AbortController().signal),/不一致/);
+    await assert.rejects(grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'average'},gradedImage,new AbortController().signal),error=>{
+      assert.equal(error.code,'MANUAL_REVIEW_REQUIRED');
+      assert.match(error.review.reason,/不一致/);
+      assert.equal(error.review.rounds.length,3);
+      return true;
+    });
+  });
+});
+
+test('retries that differ only by whitespace or punctuation still count as the same answer', async () => {
+  const rows=['13千米。','13 千米','13千米'].map(answer=>({...good,scores:[8],confidence:.9,student_answer:answer}));
+  await withGradeStub(rows,async()=>{
+    const result=await grade({...floorConfig,reviewPolicy:'retry',retryTimes:2,retryAggregation:'mode'},gradedImage,new AbortController().signal);
+    assert.deepEqual(result.scores,[8]);
   });
 });
 

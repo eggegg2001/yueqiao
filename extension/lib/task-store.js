@@ -2,7 +2,7 @@
 import {readRuntime,writeRuntime,removeRuntime} from './trace-store.js';
 import {taskProgress} from './task-run.js';
 export function taskSummary(task){
-  const c=task.config,incomplete=task.status==='completed'?Boolean(task.restartPlan):Boolean(task.restartPlan)||taskProgress(task).total===null||Number(task.wizardStep||0)<6||!task.keyTest||!task.trial?.submitted||!c.imageTarget||c.scoreTargets?.length!==1||!c.submitTarget||!c.reference?.trim()||!c.rubric?.trim()||!(Number(c.maxScore)>0)||!c.model?.trim();
+  const c=task.config,incomplete=task.status==='completed'?Boolean(task.restartPlan):Boolean(task.restartPlan)||taskProgress(task).total===null||Number(task.wizardStep||0)<6||!task.keyTest||!task.trial?.submitted||!c.imageTarget||c.scoreTargets?.length!==1||!c.submitTarget||!c.reference?.trim()||!(Number(c.maxScore)>0)||!c.model?.trim();
   const {id,name,tabId,tabTitle,url,status,phase,error,imageWait,tabClosed,createdAt,updatedAt,submitted,runSession,restartPlan,wizardStep,deletedAt,keyTestAttempt}=task;
   return {id,name,tabId,tabTitle,url,status,phase,error,imageWait,tabClosed,createdAt,updatedAt,submitted,runSession,restartPlan,wizardStep,deletedAt,keyTestAttempt,
     config:{model:c.model,paperCount:c.paperCount,maxScore:c.maxScore},summaryOnly:true,configurationIncomplete:incomplete};

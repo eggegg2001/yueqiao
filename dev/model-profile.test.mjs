@@ -243,8 +243,9 @@ test('live question and time updates retain running state; AI, targets and incom
   assert.equal(task('a').config.cardDelay,3);
   const before=structuredClone(task('a'));
   for(const patch of [{model:'other-model'},{apiKey:'other-key'},{imageTarget:{}},{rounds:2}])await assert.rejects(send({type:'SAVE',id:'a',config:patch}),/先暂停/);
-  for(const patch of [{reference:''},{rubric:''},{maxScore:0}])await assert.rejects(send({type:'SAVE',id:'a',config:patch}));
+  for(const patch of [{reference:''},{maxScore:0}])await assert.rejects(send({type:'SAVE',id:'a',config:patch}));
   assert.deepEqual(task('a'),before);
+  await send({type:'SAVE',id:'a',config:{rubric:''}});assert.equal(task('a').config.rubric,'','评分标准可以留空');
   await send({type:'SAVE',id:'a',config:{}});assert.equal(task('a').status,'running');
 });
 

@@ -246,8 +246,8 @@ dialog pre { font: 12px/1.7 Consolas,monospace; direction: ltr; }
 .saved-ai.selected { border-color:var(--ink); background:var(--soft); }
 .saved-ai-choice { display:flex; flex:1; min-inline-size:0; align-items:center; gap:12px; padding:14px 12px; border:0; background:transparent; color:var(--ink); text-align:start; }
 .saved-ai-choice > span { flex:1; min-inline-size:0; }
-.saved-ai-choice strong { display:block; font-size:14px; font-weight:500; overflow-wrap:anywhere; }
-.saved-ai-choice small { display:block; margin-block-start:3px; color:var(--muted); font-size:12px; }
+.saved-ai-choice strong { display:block; font-size:14px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.saved-ai-choice small { display:block; margin-block-start:3px; color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .saved-ai-choice:hover { background:var(--soft); }
 .remove-ai { flex:none; padding:8px 12px; border:0; background:transparent; }
 .remove-ai:hover { background:var(--danger-soft); }
@@ -543,8 +543,8 @@ body:has(#task-sheet[open]) .app-settings-entry { visibility:hidden; pointer-eve
 .settings-model-edit { display:flex; align-items:center; gap:12px; flex:1; min-inline-size:0; padding:12px; border:0; border-radius:8px; text-align:start; background:transparent; color:var(--ink); transition:background-color 120ms ease; }
 .settings-model-edit:hover,.settings-model-edit:active { background:#e9e9e9; }
 .settings-model-edit > span { flex:1; min-inline-size:0; }
-.settings-model-edit strong { display:block; font-weight:600; overflow-wrap:anywhere; }
-.settings-model-edit small { display:block; margin-block-start:2px; color:var(--muted); font-size:12px; }
+.settings-model-edit strong { display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.settings-model-edit small { display:block; margin-block-start:2px; color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .settings-model-card .icon-button { flex:none; padding:10px; }
 .settings-empty { text-align:center; padding:30px 12px; color:var(--muted); }
 .about-heading { display:flex; align-items:center; gap:14px; margin-block:8px 24px; }
@@ -774,3 +774,15 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .tour-close { justify-self:start; border:0; border-radius:9px; padding:8px 14px; background:var(--surface); color:var(--ink); font:500 14px var(--font); line-height:1.4; cursor:pointer; }
 .tour-close:hover { background:#e6e6e6; }
 .tour-close:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+
+/* 0.15.124: 任务列表里，当前激活标签页对应的任务只做高亮，不自动打开详情。 */
+.task-card.is-current-tab { outline:2px solid var(--focus); outline-offset:-2px; }
+.task-current-tab { flex:none; margin-inline-start:8px; padding:2px 8px; border-radius:999px; background:var(--accent); color:var(--on-accent); font-size:12px; line-height:1.6; white-space:nowrap; }
+.task-name-row { display:flex; align-items:center; flex-wrap:wrap; gap:4px 0; }
+/* 0.15.124: 评分设置里每一类内容是一块。 */
+.scoring-block { padding:16px; border-radius:12px; background:var(--surface); }
+.scoring-block + .scoring-block { margin-block-start:12px; }
+.scoring-block > .grading-section { margin-block-start:16px; }
+.scoring-block > .grading-section:first-of-type { margin-block-start:0; }
+.record-rounds-table { width:100%; border-collapse:collapse; margin-block-start:8px; font-size:13px; }
+.record-rounds-table th,.record-rounds-table td { padding:6px 8px; border-block-end:1px solid var(--line); text-align:start; }

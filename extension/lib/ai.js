@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, buildReflectionPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts, textSimilarity } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -120,39 +120,55 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   const policy=config.reviewPolicy||'review';
   if(policy==='trust') return final;
   if(policy!=='retry') throw new ManualReviewError(lowReason(final),lowDetail(final,lowReason(final)));
-  // 'retry': ask the model again without throwing away the earlier answers.
-  const attempts=retryAttempts(config),retries=[];
-  for(let index=0;index<attempts;index++){
+  // 'retry': ask the model again; the first answer always joins the aggregation.
+  const retries=retryAttempts(config),combined=[final];
+  for(let index=0;index<retries;index++){
     signal.throwIfAborted();
-    retries.push(await scoreOnce());
+    combined.push(await scoreOnce());
   }
-  if(attempts===1){
-    const again=retries[0];
-    if(again.confidence>=floor) return withText(again);
-    const fallback=config.retryFallback||'review';
-    if(fallback==='trust') return withText(again);
-    if(fallback==='zero') return withText({...again,scores:(config.scoreTargets||[]).map(()=>0),
-      feedback:`置信度持续偏低，按你的设置第二次尝试后直接判 0 分。\n\n${again.feedback}`,fallback:'zero'});
-    const reason=`模型自报置信度 ${percent(again.confidence)}，低于你设定的 ${percent(floor)}，按你的设置再试一次后仍然偏低，未填分。`;
-    throw new ManualReviewError(reason,lowDetail(again,reason));
-  }
-  const combined=[final,...retries];
   const answer=combined[0].student_answer;
-  // Silently picking one reading would fill a score for an answer nobody wrote.
-  if(combined.some(result=>result.student_answer!==answer)) throw new Error('多轮识别的学生作答不一致，已停止，请人工核对');
-  const aggregation=config.retryAggregation||'average';
+  // In picture mode every attempt re-reads the image, so the transcript can drift
+  // by a word or two. That is not a reason to throw away scores: only genuinely
+  // different readings go to a teacher, with every reading kept on the record.
+  const sameReading=combined.every(result=>sameStudentAnswer(result.student_answer,answer));
+  const aggregation=config.retryAggregation||'mode';
+  const totalOf=result=>result.scores.reduce((sum,value)=>sum+value,0);
+  if(!sameReading){
+    const round2=value=>Number(Number(value).toFixed(2));
+    const reason=`多轮评分时模型认出的学生作答不一致（各轮得分：${combined.map(item=>round2(totalOf(item))).join(' / ')}），未填分，请对照答题图片核对。`;
+    throw new ManualReviewError(reason,{reason,scores:combined[0].scores,confidence:combined[0].confidence,student_answer:answer,
+      feedback:combined.map((item,index)=>`第 ${index+1} 轮：${item.feedback}\n（该轮识别：${item.student_answer||'空白'}）`).join('\n\n'),
+      threshold:floor,attempts:combined.length,rounds:combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}))});
+  }
   if(aggregation==='review'){
-    const totals=combined.map(result=>result.scores.reduce((sum,value)=>sum+value,0));
+    const totals=combined.map(totalOf);
     const highest=Math.max(...totals),lowest=Math.min(...totals),span=Number(config.maxScore||0)*.5;
     if(highest-lowest>span+1e-8){
       const round2=value=>Number(Number(value).toFixed(2));
       const reason=`多轮评分分差过大：最高 ${round2(highest)} 分、最低 ${round2(lowest)} 分，超过满分的 50%（${round2(span)} 分），未填分。`;
       throw new ManualReviewError(reason,{reason,scores:combined.at(-1).scores,confidence:final.confidence,student_answer:answer,
-        feedback:combined.map(item=>item.feedback).join('\n\n'),threshold:floor,attempts:combined.length});
+        feedback:combined.map(item=>item.feedback).join('\n\n'),threshold:floor,attempts:combined.length,
+        rounds:combined.map((item,index)=>({round:index+1,scores:item.scores,confidence:item.confidence,student_answer:item.student_answer||''}))});
     }
   }
-  // Reuse the configured aggregation so retry averaging and rounds can never drift apart.
-  return withText(aggregateResults(combined,{...config,aggregation:aggregation==='mode'?'mode':'average'}));
+  // 'review' already checked the spread; when it passes, average like before.
+  const result=withText(aggregateResults(combined,{...config,aggregation:aggregation==='review'?'average':aggregation}));
+  if(!(result.confidence<floor)) return result;
+  // Every attempt was still below the floor: apply the configured fallback.
+  const fallback=config.retryFallback||'review';
+  if(fallback==='trust') return result;
+  if(fallback==='zero') return withText({...result,scores:(config.scoreTargets||[]).map(()=>0),
+    feedback:`置信度持续偏低，按你的设置尝试 ${combined.length} 次后直接判 0 分。\n\n${result.feedback}`,fallback:'zero'});
+  const reason=`模型自报置信度 ${percent(result.confidence)}，低于你设定的 ${percent(floor)}，已尝试 ${combined.length} 次仍然偏低，未填分。`;
+  throw new ManualReviewError(reason,lowDetail(result,reason));
+}
+// 两次识别只要字面一致或高度相似就算同一份作答；空格和标点的差异忽略。
+function sameStudentAnswer(a,b){
+  const norm=value=>String(value??'').replace(/[\s，。、；：！？,.!?;:'"“”‘’()（）]/g,'');
+  const left=norm(a),right=norm(b);
+  if(left===right)return true;
+  if(!left||!right)return false;
+  return textSimilarity(left,right)>=0.85;
 }
 
 export async function listModels(config,signal=new AbortController().signal) {

@@ -104,10 +104,17 @@ function render(){
   $('#page-number').textContent=`${page+1} / ${pages}`;$('#previous').disabled=page===0;$('#next').disabled=page>=pages-1;
   for(const button of document.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(button.dataset.view===view));
 }
+const aggregationNames={average:'平均分',median:'中位数',min:'最低分',max:'最高分',mode:'众数（无唯一众数时取平均）',confidence:'取置信度最高的一轮',review:'分差过大人工复核，否则取平均'};
+function roundsSection(record){
+  const rounds=Array.isArray(record.result?.rounds)?record.result.rounds:[];
+  if(rounds.length<2)return '';
+  const confidence=value=>typeof value==='number'?Math.round(value*100)+'%':'—';
+  return `<section class="record-rounds"><h3>多轮评分（共 ${rounds.length} 轮）</h3><table class="record-rounds-table"><thead><tr><th>轮次</th><th>得分</th><th>置信度</th></tr></thead><tbody>${rounds.map((round,index)=>`<tr><td>第 ${index+1} 轮</td><td>${esc((round.scores||[]).map(value=>Number(value)).join(' / '))}</td><td>${confidence(round.confidence)}</td></tr>`).join('')}</tbody></table><p class="hint">最终合分：${esc(aggregationNames[record.result.aggregation]||record.result.aggregation||'未记录')}${record.result.confidenceRound?`（采用第 ${record.result.confidenceRound} 轮）`:''}</p></section>`;
+}
 function paperContent(record){
   const stages={ocr:'识别',grading:'评分',reflection:'复评'};
   const image=record.image?.dataUrl;
-  return `<section class="record-image-section"><h3>发送的图片</h3>${image?`<img class="record-image" src="${esc(image)}" alt="本份阅卷实际发送的答题图片">`:'<p class="hint">此旧记录未保存图片。</p>'}</section><section class="record-student-answer"><h3>学生作答</h3><div class="record-answer-text">${esc(record.result.student_answer || '未记录学生作答')}</div></section><section class="record-conversation"><h3>AI 对话</h3>${record.turns.length?record.turns.map(turn=>`<article class="record-turn"><div class="record-turn-meta">${esc(stages[turn.stage]||turn.stage)}${turn.round?` · 第 ${esc(turn.round)} 轮`:''} · ${esc(new Date(turn.startedAt).toLocaleString())}</div><div class="record-message"><strong>发送给 ${esc(turn.model)}</strong>${turn.hasImage?'<small>包含上方图片</small>':''}<pre>${esc(turn.prompt)}</pre></div><div class="record-message"><strong>${esc(turn.model)}</strong><pre>${esc(turn.rawReply || turn.error || (turn.state==='waiting'?'请求未完成':'未收到回复'))}</pre></div></article>`).join(''):'<p class="hint">此旧记录未保存 AI 对话。</p>'}</section><details class="record-result"><summary>评分结果</summary><pre>${esc(JSON.stringify(record.result,null,2))}</pre></details>`;
+  return `<section class="record-image-section"><h3>发送的图片</h3>${image?`<img class="record-image" src="${esc(image)}" alt="本份阅卷实际发送的答题图片">`:'<p class="hint">此旧记录未保存图片。</p>'}</section><section class="record-student-answer"><h3>学生作答</h3><div class="record-answer-text">${esc(record.result.student_answer || '未记录学生作答')}</div></section>${roundsSection(record)}<section class="record-conversation"><h3>AI 对话</h3>${record.turns.length?record.turns.map(turn=>`<article class="record-turn"><div class="record-turn-meta">${esc(stages[turn.stage]||turn.stage)}${turn.round?` · 第 ${esc(turn.round)} 轮`:''} · ${esc(new Date(turn.startedAt).toLocaleString())}</div><div class="record-message"><strong>发送给 ${esc(turn.model)}</strong>${turn.hasImage?'<small>包含上方图片</small>':''}<pre>${esc(turn.prompt)}</pre></div><div class="record-message"><strong>${esc(turn.model)}</strong><pre>${esc(turn.rawReply || turn.error || (turn.state==='waiting'?'请求未完成':'未收到回复'))}</pre></div></article>`).join(''):'<p class="hint">此旧记录未保存 AI 对话。</p>'}</section><details class="record-result"><summary>评分结果</summary><pre>${esc(JSON.stringify(record.result,null,2))}</pre></details>`;
 }
 async function openDetail(row,isRecord){
   if(!row)return;
@@ -135,7 +142,7 @@ async function refresh(force=false){
       task=await send('RECORDS_STATE',{compact:true});$('#page-title').textContent=task.name;$('#page-subtitle').textContent=(task.deletedAt?'回收站 · 仅可查看 · ':'')+'阅卷记录 · 点击列标题排序';document.title=task.name+' · 阅卷记录';
       const revision=view+':'+(view==='records'?[task.historyCount,task.lastSubmission,task.config.maxScore].join(':'):task.consoleSeq);
       if(!force&&revision===lastRevision)return;lastRevision=revision;
-    }else{$('#page-title').textContent='开发者日志';$('#page-subtitle').textContent='扩展全局 · 多任务调度、模型请求与异常';$('#view-tabs').hidden=true;}
+    }else{$('#page-title').textContent='开发者日志';document.title='开发者日志';$('#page-subtitle').textContent='扩展全局 · 多任务调度、模型请求与异常';$('#view-tabs').hidden=true;}
     $('.table-scroll').setAttribute('aria-busy','true');
     for(const button of $('#table-body').querySelectorAll('button'))button.disabled=true;
     const next=await send(pageType(),{options:options()});

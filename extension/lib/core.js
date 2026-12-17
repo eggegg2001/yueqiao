@@ -25,13 +25,17 @@ export const DEFAULT_CONFIG = {
   // The default is a 80% floor: anything less confident waits for a teacher.
   reviewBelow: 0.8,
   // 'review' pauses for a teacher | 'trust' fills as returned | 'retry' asks again.
-  reviewPolicy: 'review',
-  // Extra requests when reviewPolicy is 'retry'. 1..5.
-  retryTimes: 1,
-  // Only retryTimes === 1: what to do when the second attempt is still unsure.
+  reviewPolicy: 'retry',
+  // Extra attempts when reviewPolicy is 'retry'. 1 means two answers in total
+  // (the first one plus one more); 5 means six. The first answer always joins
+  // the aggregation below.
+  retryTimes: 2,
+  // When every attempt is still below the confidence floor: what to do then.
   retryFallback: 'review',
-  // Only retryTimes > 1: how the attempts are combined.
-  retryAggregation: 'average',
+  // How the first answer and all retries are combined: 'review' = stop for a
+  // teacher when the total spread exceeds half the max score (otherwise average),
+  // 'average' | 'mode' | 'confidence'.
+  retryAggregation: 'mode',
   ocrProvider:'qwen', ocrBaseUrl:PROVIDERS.qwen.url, ocrModel:PROVIDERS.qwen.model, ocrApiKey:'', ocrKeyVersion:'',
 };
 
@@ -95,7 +99,7 @@ export function validateConfig(c,{runtime=true}={}) {
   if (!c.imageTarget || !c.submitTarget || !c.scoreTargets?.length) throw new Error('请先选择图片、分数框和提交按钮');
   if (c.scoreTargets.length !== 1) throw new Error('每个任务只能选择一个分数框，请重新选择');
   if (!c.reference?.trim()) throw new Error('请填写参考答案');
-  if (!c.rubric?.trim()) throw new Error('请填写评分标准');
+  // 评分标准 is optional: 参考答案 alone is enough to grade.
   const max = Number(c.maxScore);
   if (!Number.isFinite(max) || max <= 0) throw new Error('满分必须大于 0');
   validateModelSettings(c,true);
@@ -111,14 +115,14 @@ export function validateConfig(c,{runtime=true}={}) {
 // and criteria are absent. Blank timing fields mean "not filled in yet".
 export function validateScoringSettings(c) {
   if (![1, 2, 3].includes(Number(c.rounds))) throw new Error('每题评分次数应为 1～3 次');
-  if (!['average','median','min','max','mode'].includes(c.aggregation || 'average')) throw new Error('多轮合分方式无效');
+  if (!['average','median','min','max','mode','confidence'].includes(c.aggregation || 'average')) throw new Error('多轮合分方式无效');
   const reviewBelow=Number(c.reviewBelow||0);
   if(!Number.isFinite(reviewBelow) || reviewBelow<0 || reviewBelow>1) throw new Error('置信度复核条件应为 0～1 之间的数值');
   // Tasks saved before these settings existed have no key at all. Any other
   // unusable value (blank, null, wrong word) is a real mistake and is rejected.
   if(!['review','trust','retry'].includes(c.reviewPolicy===undefined?'review':c.reviewPolicy)) throw new Error('人工复核方式应为请求复核、完全信任 AI 或再次尝试');
   if(!['trust','review','zero'].includes(c.retryFallback===undefined?'review':c.retryFallback)) throw new Error('再次尝试后仍然偏低时的处理方式无效');
-  if(!['review','average','mode'].includes(c.retryAggregation===undefined?'average':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
+  if(!['review','average','mode','confidence'].includes(c.retryAggregation===undefined?'mode':c.retryAggregation)) throw new Error('多轮重试的合分方式无效');
   for (const [key, [min, maxValue]] of Object.entries(CONFIG_RANGES)) {
     if (String(c[key] ?? '').trim() === '') continue;
     if (!Number.isFinite(Number(c[key])) || Number(c[key]) < min || Number(c[key]) > maxValue) throw new Error(`${key} 超出允许范围`);
@@ -199,12 +203,16 @@ export function parseResult(text, c) {
 
 export function aggregateResults(results, c) {
   if (results.length === 1) return results[0];
+  // 取置信度最高的一轮：整份结果都来自同一个模型回复，不跨轮拼接。
+  let best=0;
+  for(let i=1;i<results.length;i++) if(Number(results[i].confidence)>Number(results[best].confidence)) best=i;
   const scores = results[0].scores.map((_, i) => {
     const values=results.map(r=>r.scores[i]).sort((a,b)=>a-b),mean=values.reduce((a,b)=>a+b,0)/values.length;
     let raw=mean;
     if(c.aggregation==='median') raw=values.length%2 ? values[(values.length-1)/2] : (values[values.length/2-1]+values[values.length/2])/2;
     if(c.aggregation==='min') raw=values[0];
     if(c.aggregation==='max') raw=values.at(-1);
+    if(c.aggregation==='confidence') raw=results[best].scores[i];
     if(c.aggregation==='mode') {
       const counts=new Map();for(const v of values) counts.set(v,(counts.get(v)||0)+1);
       const maxCount=Math.max(...counts.values()),modes=[...counts].filter(([,n])=>n===maxCount);
@@ -215,8 +223,8 @@ export function aggregateResults(results, c) {
   // Keep the range and total checks after aggregation.
   validateScores(scores, c);
   return { student_answer: results[0].student_answer, feedback: results.map((r, i) => `第 ${i + 1} 轮：${r.feedback}`).join('\n\n'),
-    scores, confidence: results.reduce((s, r) => s + r.confidence, 0) / results.length, needs_review: false, rounds: results,
-    aggregation:c.aggregation || 'average' };
+    scores, confidence: c.aggregation==='confidence' ? Number(results[best].confidence) : results.reduce((s, r) => s + r.confidence, 0) / results.length,
+    needs_review: false, rounds: results, aggregation:c.aggregation || 'average', ...(c.aggregation==='confidence'?{confidenceRound:best+1}:{}) };
 }
 
 export async function digest(value) {
