@@ -141,6 +141,7 @@
   "extension/lib/prompts.js",
   "extension/lib/read-json.js",
   "extension/lib/review-alert.js",
+  "extension/lib/secret-vault.js",
   "extension/lib/site-info.js",
   "extension/lib/task-list.js",
   "extension/lib/task-names.js",

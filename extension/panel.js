@@ -25,7 +25,27 @@ async function cancelActivePick(){
   if(pickCancellation)return pickCancellation;
   if(!localPick&&!taskNow()?.pendingPick)return false;
   const id=currentId;pickRequest++;localPick=null;
-  pickCancellation=(async()=>{await bridge({type:'CANCEL_PICK',id});await refresh(true);return true;})();
+  pickCancellation=(async()=>{await bridge({type:'CANCEL_PICK',id});// 启动时的免责声明：首次打开必须明确同意才能继续使用，之后版本更新会再确认一次。
+const DISCLAIMER_VERSION = '1';
+async function ensureDisclaimer(){
+  const dialog=document.querySelector('#disclaimer-dialog');
+  try{
+    const stored=await chrome.storage.local.get('disclaimerVersion');
+    if(stored.disclaimerVersion===DISCLAIMER_VERSION)return;
+  }catch{return;}
+  dialog.addEventListener('cancel',event=>event.preventDefault());
+  const repo=dialog.querySelector('#disclaimer-repo');if(repo)repo.href=repo.dataset.url;
+  dialog.showModal();
+  document.querySelector('#disclaimer-accept').focus();
+  await new Promise(resolve=>{
+    document.querySelector('#disclaimer-accept').addEventListener('click',async()=>{
+      await chrome.storage.local.set({disclaimerVersion:DISCLAIMER_VERSION});
+      dialog.close();resolve();
+    },{once:true});
+  });
+}
+await ensureDisclaimer();
+await refresh(true);return true;})();
   try{return await pickCancellation;}finally{pickCancellation=null;}
 }
 let taskPage=0,trashPage=0;

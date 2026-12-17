@@ -12,6 +12,7 @@ import {defaultTaskName,validateTaskName} from './lib/task-names.js';
 import {prepareRestart,startRunSession,runLimitReached,changeTaskTotal} from './lib/task-run.js';
 import {taskEntries,writeTask,readTask,listTasks,registerTask,removeTask,listTaskSummaries,taskIds} from './lib/task-store.js';
 import {playReviewAlert,stopReviewAlert,showReviewBadge,clearReviewBadge,blinkReviewBadge,notifyReview,clearReviewNotification,reviewSoundEnabled} from './lib/review-alert.js';
+import {sealText,openText,sealConfig,openConfig,sealProfiles,openProfiles} from './lib/secret-vault.js';
 
 // The alarm belongs to the extension chrome, not to the panel: the sidebar can be
 // closed or the tab in the background when a paper stops for review.
@@ -178,7 +179,8 @@ function scrubSecrets(value,config) {
 }
 const allTasks=listTasks;
 const getTask=readTask;
-async function savedModelProfiles() {return (await chrome.storage.local.get('modelProfiles')).modelProfiles || [];}
+async function savedModelProfiles() {return openProfiles((await chrome.storage.local.get('modelProfiles')).modelProfiles || []);}
+async function saveModelProfiles(profiles){await chrome.storage.local.set({modelProfiles:await sealProfiles(profiles)});}
 function profileName(input,profile,profiles) {
   const name=String(input||'').trim().slice(0,80);if(name)return name;
   for(let n=1;;n++){const next=`${profile.model} · ${n}`;if(!profiles.some(p=>p.name===next))return next;}
@@ -189,14 +191,14 @@ async function replaceModelProfile(old,replacement,profiles,currentId) {
   // Hold affected task locks until profiles and validation are committed together.
   const commit=async index=>{
     if(index<ids.length)return lock(ids[index],()=>commit(index+1));
-    const changes={modelProfiles:profiles};let current=null;
+    const changes={modelProfiles:await sealProfiles(profiles)};let current=null;
     for(const id of ids){
       const task=await getTask(id),patch=modelProfileChange(task.config,old,replacement);
       if(!patch)continue;
       checkConflict(task);
       if(activeStatuses.includes(task.status))throw Error('此 AI 正被任务使用，请先暂停任务再修改或删除');
       task.config=cleanConfig(patch,task.config);invalidateModelTests(task);task.updatedAt=Date.now();
-      const entries=taskEntries(task);delete entries['runtime:'+id];Object.assign(changes,entries);if(id===currentId)current=task;
+      const entries=await taskEntries(task);delete entries['runtime:'+id];Object.assign(changes,entries);if(id===currentId)current=task;
     }
     await chrome.storage.local.set(changes);
     return current?publicTask(current):null;
@@ -204,7 +206,7 @@ async function replaceModelProfile(old,replacement,profiles,currentId) {
   return commit(0);
 }
 const settingFields=['gradingMode','requestTimeout','cardDelay','nextTimeout','rounds','aggregation','reviewBelow','reviewPolicy','retryTimes','retryAggregation','ocrProvider','ocrBaseUrl','ocrModel','ocrApiKey','ocrKeyVersion','ocrModelScope'];
-async function defaultSettings(){return {...clone(DEFAULT_CONFIG),...(await chrome.storage.local.get('advancedSettings')).advancedSettings};}
+async function defaultSettings(){const stored=(await chrome.storage.local.get('advancedSettings')).advancedSettings||{};const config={...clone(DEFAULT_CONFIG),...stored};if(config.ocrApiKey)config.ocrApiKey=await openText(config.ocrApiKey);return config;}
 function publicSettings(config){const clean=Object.fromEntries(settingFields.filter(k=>!['ocrApiKey','ocrKeyVersion'].includes(k)).map(k=>[k,config[k]]));clean.hasOcrKey=Boolean(config.ocrApiKey);return clean;}
 async function rememberModelConnections(config) {
   const candidates=await Promise.all([makeModelProfile(config),...(config.gradingMode==='ocr'?[makeModelProfile(config,true)]:[])]);
@@ -218,7 +220,7 @@ async function rememberModelConnections(config) {
       const profile={...candidate,name:profileName('',candidate,profiles),updatedAt:Date.now()};
       profiles.push(profile);refs[field]=profile.id;changed=true;
     }
-    if(changed)await chrome.storage.local.set({modelProfiles:profiles});
+    if(changed)await saveModelProfiles(profiles);
     return refs;
   });
 }
@@ -413,13 +415,21 @@ const ready = (async () => {
     }
   }
   if(migrateImageTimeout)await chrome.storage.local.set({imageTimeoutMigrated:true});
+  // One-time move of keys saved in plain text by earlier versions into the vault.
+  if(!(await chrome.storage.local.get('secretStorageVersion')).secretStorageVersion){
+    for(const task of await allTasks())await writeTask(task,{summary:false});
+    await saveModelProfiles(await savedModelProfiles());
+    const advanced=(await chrome.storage.local.get('advancedSettings')).advancedSettings;
+    if(advanced?.ocrApiKey)await chrome.storage.local.set({advancedSettings:{...advanced,ocrApiKey:await sealText(advanced.ocrApiKey)}});
+    await chrome.storage.local.set({secretStorageVersion:1});
+  }
   if(!(await chrome.storage.local.get('modelProfilesImported')).modelProfilesImported) {
     for(const task of (await allTasks()).sort((a,b)=>a.updatedAt-b.updatedAt))await rememberModelConnections(task.config);
     await chrome.storage.local.set({modelProfilesImported:true});
   }
   const profiles=await savedModelProfiles();let renamed=false;
   for(const p of profiles)if(!p.name){p.name=profileName('',p,profiles);renamed=true;}
-  if(renamed)await chrome.storage.local.set({modelProfiles:profiles});
+  if(renamed)await saveModelProfiles(profiles);
   for(const task of await allTasks()){
     const refs={};
     for(const ocr of [false,...(task.config.gradingMode==='ocr'?[true]:[])]){
@@ -1136,7 +1146,7 @@ async function handle(message, sender) {
     }
     case 'STATE': {
       const tab = await currentPage().catch(() => null);
-      return { settings:publicSettings(await defaultSettings()),trash:(message.includeTrash===false?[]:await archivedTasks()).map(t=>({id:t.id,name:t.name,deletedAt:t.deletedAt,submitted:t.submitted,model:t.config.model})).sort((a,b)=>b.deletedAt-a.deletedAt),modelProfiles:(await savedModelProfiles()).map(publicModelProfile).sort((a,b)=>b.updatedAt-a.updatedAt), tasks: (message.compact?await Promise.all((await listTaskSummaries()).map(async t=>t.id===message.activeId?publicTask((await chrome.storage.local.get(keyOf(t.id)))[keyOf(t.id)]):t)):(await allTasks()).map(publicTask)).sort((a,b)=>b.createdAt-a.createdAt),
+      return { settings:publicSettings(await defaultSettings()),trash:(message.includeTrash===false?[]:await archivedTasks()).map(t=>({id:t.id,name:t.name,deletedAt:t.deletedAt,submitted:t.submitted,model:t.config.model})).sort((a,b)=>b.deletedAt-a.deletedAt),modelProfiles:(await savedModelProfiles()).map(publicModelProfile).sort((a,b)=>b.updatedAt-a.updatedAt), tasks: (message.compact?await Promise.all((await listTaskSummaries()).map(async t=>t.id===message.activeId?publicTask(await getTask(t.id,{runtime:false})):t)):(await allTasks()).map(publicTask)).sort((a,b)=>b.createdAt-a.createdAt),
         currentPage: tab ? { id: tab.id, title: tab.title, url: tab.url || tab.pendingUrl, available: canGrade(tab.url || tab.pendingUrl) } : null,
         tabs: (message.includeTabs===false?[]:await chrome.tabs.query({})).filter(t => canGrade(t.url)).map(t => ({ id: t.id, title: t.title, url: t.url, active: t.active })) };
     }
@@ -1230,7 +1240,7 @@ async function handle(message, sender) {
       apiUrl(config);const candidate=await makeModelProfile(config);
       if(!candidate)throw Error('请填写完整的模型配置');
       const profile={...candidate,name:profileName(message.config?.name,candidate,profiles),updatedAt:Date.now()};
-      await chrome.storage.local.set({modelProfiles:[...profiles,profile]});
+      await saveModelProfiles([...profiles,profile]);
       return {profile:publicModelProfile(profile),task:null};
     });
     case 'SAVE_MODEL_PROFILE': return lock('operations',()=>lock('modelProfiles',async()=>{
@@ -1285,7 +1295,8 @@ async function handle(message, sender) {
       if(!['image','ocr'].includes(c.gradingMode))throw Error('阅卷方式无效');
       if(!Number.isFinite(c.requestTimeout)||c.requestTimeout<10||c.requestTimeout>240)throw Error('单次请求超时应为 10～240 秒');
       try{validateScoringSettings(c);}catch(error){throw Error(error.message.replace(/requestTimeout/,'单次请求超时').replace(/cardDelay/,'提交后间隔').replace(/nextTimeout/,'等待下一题超时'));}
-      await chrome.storage.local.set({advancedSettings:Object.fromEntries(settingFields.map(k=>[k,c[k]]))});return {id:null,config:publicSettings(c)};
+      const stored=Object.fromEntries(settingFields.map(k=>[k,c[k]]));stored.ocrApiKey=await sealText(stored.ocrApiKey);
+      await chrome.storage.local.set({advancedSettings:stored});return {id:null,config:publicSettings(c)};
     });
     case 'LIST_MODELS': { const c=message.settings?await defaultSettings():(await getTask(message.id)).config;return listModels(message.ocr?ocrConfig(c):c,new AbortController().signal); }
     case 'TEST_KEY': case 'TRIAL': case 'START': return lock('operations', async () => {
