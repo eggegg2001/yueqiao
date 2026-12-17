@@ -391,6 +391,12 @@ textarea[data-autosize],.rubric-editor textarea[data-autosize] { display:block; 
 .advanced .hint { font-size:12px; }
 .key-information .grading-section { margin-block-start:22px; }
 .key-information h3 { font-size:16px; font-weight:600; }
+.reference-score-row { display:flex; align-items:flex-start; gap:16px; }
+.reference-score-row .reference-maxscore { flex:none; display:grid; gap:8px; margin:0; }
+.reference-score-row .reference-maxscore > .grading-title { font-size:14px; font-weight:600; line-height:1.4; }
+.reference-score-row .reference-score-field { flex:1; min-inline-size:120px; margin:0; }
+.reference-score-row .reference-score-field .field { margin-block-end:0; }
+.reference-score-row .field-alert { grid-column:1 / -1; }
 .score-setting { justify-content:flex-start; flex-wrap:wrap; gap:12px; margin-block:20px 0; }
 .score-setting > .grading-title { font-size:16px; }
 .number-control { inline-size:126px; }
@@ -703,41 +709,6 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .ocr-test-row:empty { display:none; }
 .needs-attention { outline:2px solid var(--focus); outline-offset:3px; animation:needs-attention 900ms ease 2; }
 @keyframes needs-attention { 0%,100% { outline-color:var(--focus); } 50% { outline-color:transparent; } }
-
-/* The decorative illustration. Colors come only from the panel variables, so
-   it follows whatever light/dark tokens the page defines; reduced motion turns
-   it off through the global rule and leaves the finished still visible. */
-.scoring-anim { display:block; block-size:72px; inline-size:100%; margin:12px 0 0; overflow:hidden; color:var(--ink); animation:scoring-anim-enter 320ms var(--ease-out) both; }
-.scoring-anim svg { display:block; inline-size:100%; block-size:72px; }
-.scoring-anim text { fill:var(--on-accent); font-size:16px; font-weight:600; }
-.scoring-anim .anim-card { fill:var(--paper); stroke:var(--line); stroke-width:1.5; }
-.scoring-anim .anim-ink { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
-.scoring-anim .anim-chip rect { fill:var(--accent); }
-.scoring-anim .anim-chip text { fill:var(--on-accent); }
-.scoring-anim .anim-sun { fill:var(--muted); }
-.scoring-anim .anim-photo-line { stroke-width:2; }
-.scoring-anim .anim-text-line { fill:var(--muted); transform-box:fill-box; transform-origin:left center; }
-.scoring-anim .anim-arrow path { fill:none; stroke:var(--ink); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:26; stroke-dashoffset:26; }
-.scoring-anim .anim-chip { transform-box:fill-box; transform-origin:center; }
-@keyframes scoring-anim-enter { from { opacity:0; } to { opacity:1; } }
-.scoring-anim-ocr .anim-photo { animation:scoring-photo-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-arrow.a1 { animation:scoring-arrow1-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-arrow.a2 { animation:scoring-arrow2-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-chip { animation:scoring-ocr-chip-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-text-line.t1 { animation:scoring-line1-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-text-line.t2 { animation:scoring-line2-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-text-line.t3 { animation:scoring-line3-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-text-line.t4 { animation:scoring-line4-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-.scoring-anim-ocr .anim-text-line.t5 { animation:scoring-line5-in 2800ms cubic-bezier(.23,1,.32,1) both; }
-@keyframes scoring-photo-in { 0% { opacity:0; transform:translateX(-8px); } 10%,100% { opacity:1; transform:translateX(0); } }
-@keyframes scoring-arrow1-in { 0%,8% { stroke-dashoffset:26; opacity:0; } 10% { opacity:1; } 20%,100% { stroke-dashoffset:0; opacity:1; } }
-@keyframes scoring-arrow2-in { 0%,48% { stroke-dashoffset:26; opacity:0; } 50% { opacity:1; } 60%,100% { stroke-dashoffset:0; opacity:1; } }
-@keyframes scoring-ocr-chip-in { 0%,62% { opacity:0; transform:scale(.6); } 76% { opacity:1; transform:scale(1.06); } 82%,100% { opacity:1; transform:scale(1); } }
-@keyframes scoring-line1-in { 0%,14% { transform:scaleX(0); } 26%,100% { transform:scaleX(1); } }
-@keyframes scoring-line2-in { 0%,20% { transform:scaleX(0); } 32%,100% { transform:scaleX(1); } }
-@keyframes scoring-line3-in { 0%,26% { transform:scaleX(0); } 38%,100% { transform:scaleX(1); } }
-@keyframes scoring-line4-in { 0%,32% { transform:scaleX(0); } 44%,100% { transform:scaleX(1); } }
-@keyframes scoring-line5-in { 0%,38% { transform:scaleX(0); } 50%,100% { transform:scaleX(1); } }
 
 /* Reference answer under the task name: always visible, collapses when long. */
 .reference-card { margin-block:14px 0; padding:12px 14px; border:.5px solid var(--line); border-radius:12px; background:var(--paper); }

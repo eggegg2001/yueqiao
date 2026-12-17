@@ -659,6 +659,14 @@ function wait(ms, signal) {
     signal.addEventListener('abort', abort, { once: true });
   });
 }
+// 等同老师点「继续」：不打断任务，等几秒后把同一张答卷重新评一遍。
+// 页面变化、填分未生效和模型服务暂时异常共用这一条路径，超过上限才停止并提醒。
+async function autoRetryPause(task,error,attempt,signal){
+  const delay=Math.min(6000,1000+1000*attempt);
+  await trace(task.id,'task','暂时性错误，自动重试',{第几次:attempt,上限:AUTO_RESUME_LIMIT,间隔秒:Math.round(delay/1000),原因:error.message},'warn');
+  await finishConversation(task.id,`${error.message}，自动重试第 ${attempt} 次。`).catch(()=>{});
+  await wait(delay,signal);
+}
 
 // Connection tests retry here; the policy itself lives in lib/connection-test.js
 // so it can be tested without a browser.
@@ -718,6 +726,8 @@ async function launch(task, mode) {
       await validateTask(task,controller.signal,{runtime:false});
       await patch(task.id,{phase:'queued'});
       await gradingSlots.run(controller.signal,async()=>{
+      for(let attempt=1;;attempt++){
+      try{
       task=await getTask(task.id);
       const image = await stableImage(task,controller.signal);
       let result, review=null;
@@ -746,6 +756,13 @@ async function launch(task, mode) {
       await log(task.id,'试改完成，已填分并点击提交');
       await trace(task.id,'task','试改完成',{分数:result.scores},'success');
       await patch(task.id,{status:'ready',phase:'',error:'',trial:{result,imageHash:image.hash,signature:await trialSignature(task.config),at:Date.now(),submitted:true,submissionState:'clicked',recordId:submitted.recordId}});
+      return;
+      }catch(error){
+        if(controller.signal.aborted||attempt>AUTO_RESUME_LIMIT||!autoResumeError(error))throw error;
+        await autoRetryPause(task,error,attempt,controller.signal);
+        task=await getTask(task.id);
+      }
+      }
       });
     } else await runTask(task, controller.signal);
   } catch (error) {
@@ -990,10 +1007,8 @@ async function runTask(task, signal) {
         });
         return;
       }catch(error){
-        if(signal.aborted||attempt>=AUTO_RESUME_LIMIT||!autoResumeError(error))throw error;
-        await trace(task.id,'task','页面变化或填分未生效，自动继续',{第几次:attempt,上限:AUTO_RESUME_LIMIT,原因:error.message},'warn');
-        await finishConversation(task.id,`${error.message}，自动重试第 ${attempt} 次。`).catch(()=>{});
-        await wait(Math.min(5000,800*attempt),signal);
+        if(signal.aborted||attempt>AUTO_RESUME_LIMIT||!autoResumeError(error))throw error;
+        await autoRetryPause(task,error,attempt,signal);
         task=await getTask(task.id,{runtime:false});
         if(runLimitReached(task))return;
       }

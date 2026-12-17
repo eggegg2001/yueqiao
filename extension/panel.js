@@ -601,15 +601,13 @@ function reviewBelowChoicesFor(value) {
   return [...reviewBelowChoices,[String(value),`低于 ${Math.round(value*100)}%`]].sort((a,b)=>Number(a[0])-Number(b[0]));
 }
 // The illustration is decorative SVG: theme colors come from the panel variables,
-// so it follows light/dark tokens, and the global reduced-motion rule stops it.
-const scoringAnimOcr=`<figure class="scoring-anim scoring-anim-ocr" aria-hidden="true"><svg viewBox="0 0 240 64" preserveAspectRatio="xMinYMid meet" focusable="false"><g class="anim-photo"><rect class="anim-card" x="6" y="8" width="48" height="48" rx="8"/><circle class="anim-sun" cx="20" cy="21" r="3.5"/><path class="anim-ink anim-photo-line" d="M12 47l12-14 8 9 6-6 10 11"/></g><g class="anim-arrow a1"><path d="M62 32h16"/><path d="M73 27l5 5-5 5"/></g><g class="anim-lines"><rect class="anim-text-line t1" x="92" y="14" width="38" height="4" rx="2"/><rect class="anim-text-line t2" x="92" y="22" width="30" height="4" rx="2"/><rect class="anim-text-line t3" x="92" y="30" width="42" height="4" rx="2"/><rect class="anim-text-line t4" x="92" y="38" width="24" height="4" rx="2"/><rect class="anim-text-line t5" x="92" y="46" width="34" height="4" rx="2"/></g><g class="anim-arrow a2"><path d="M146 32h16"/><path d="M157 27l5 5-5 5"/></g><g class="anim-chip"><rect x="172" y="13" width="62" height="38" rx="11"/><text x="203" y="37.5" text-anchor="middle">6 分</text></g></svg></figure>`;
-function scoringSwitch(topic,title,description,input,animation) {
-  return `<section class="grading-section scoring-toggle" data-topic="${topic}"><div class="scoring-toggle-head"><div class="scoring-toggle-copy"><h3>${title}</h3><p class="scoring-toggle-desc">${description}</p></div><label class="switch">${input}<span class="switch-track" aria-hidden="true"></span></label></div>${animation}</section>`;
+function scoringSwitch(topic,title,description,input) {
+  return `<section class="grading-section scoring-toggle" data-topic="${topic}"><div class="scoring-toggle-head"><div class="scoring-toggle-copy"><h3>${title}</h3><p class="scoring-toggle-desc">${description}</p></div><label class="switch">${input}<span class="switch-track" aria-hidden="true"></span></label></div></section>`;
 }
 function scoringModeFields(c) {
   return `<section class="grading-section scoring-topic" data-topic="rounds"><h3>每题评分次数</h3><div class="grading-fields">${selectField('每题评分次数','rounds',c.rounds,[[1,'1 次'],[2,'2 次'],[3,'3 次']],{hideLabel:true})}</div></section>`+
     (Number(c.rounds)>1?`<section class="grading-section scoring-topic" data-topic="aggregation"><h3>多轮合分方式</h3><div class="grading-fields">${selectField('多轮合分方式','aggregation',c.aggregation,[['average','平均分'],['median','中位数'],['min','最低分'],['max','最高分'],['mode','众数，无唯一众数时取平均'],['confidence','取置信度最高的分数']],{hideLabel:true})}</div></section>`:'')+
-    scoringSwitch('ocr','先识别文字后请求阅卷','先用识别模型转写学生作答，再按文字评分；关闭时直接看图评分。',`<input type="checkbox" id="field-ocrMode" data-ocr-mode role="switch" aria-label="先识别文字后请求阅卷" ${c.gradingMode==='ocr'?'checked':''}>`,scoringAnimOcr);
+    scoringSwitch('ocr','先识别文字后请求阅卷','先用识别模型转写学生作答，再按文字评分；关闭时直接看图评分。',`<input type="checkbox" id="field-ocrMode" data-ocr-mode role="switch" aria-label="先识别文字后请求阅卷" ${c.gradingMode==='ocr'?'checked':''}>`);
 }
 function reviewFields(c) {
   const value=reviewBelowValue(c);
@@ -654,7 +652,7 @@ function runtimeFields(c) {
   return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`;
 }
 function maxScoreField(c) {
-  return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></section>`;
+  return `<div class="score-setting field reference-maxscore"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></div>`;
 }
 function scoringSummary(c){
   const floor=Number(c.reviewBelow||0),policy=reviewPolicyOf(c);
@@ -682,8 +680,8 @@ function wizardBody(task) {
     return platformTargets(task);
   }
   if (step === 3) return advanced('material','题干','',materialFields(c))+
-    `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>${maxScoreField(c)}`+
-    `<section class="grading-section"><h3>参考答案</h3><div class="grading-fields">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></section>`+
+    `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>`+
+    `<section class="grading-section reference-score-section"><h3>参考答案</h3><div class="reference-score-row">${maxScoreField(c)}<div class="grading-fields reference-score-field">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></div></section>`+
     `<section class="grading-section"><h3>评分标准</h3><div class="grading-fields">`+field('评分标准', 'rubric', c.rubric, { area:true, placeholder:rubricExamples.map(example=>example.title+'\n'+example.text).join('\n\n'), placeholderExamples:rubricExamples })+`</div></section>`+
     `<section class="grading-section"><h3>其他评分要求</h3><div class="grading-fields">`+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,placeholder:'答没写不扣分。单位错不扣分。'})+`</div></section>`+
     `<details class="advanced grading-examples" data-detail="examples"><summary><div class="grading-examples-text"><h3>评价示例</h3><span class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</span></div></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details></section>`;

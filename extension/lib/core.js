@@ -145,9 +145,38 @@ const AUTO_RESUME_ERRORS = [
   /分数框不是可编辑控件/,
   /选中的控件当前不可用/,
 ];
+// 模型服务波动或返回残缺内容：等几秒后把同一张答卷重新请求一遍即可恢复，
+// 不应把任务停成"已暂停"等人值守。余额不足、Key 无效、请求格式错误等
+// 重试不会好转的错误不在其列，仍立即暂停并提醒。
+const RETRYABLE_AI_ERRORS = [
+  /无法连接模型服务/,
+  /模型请求超过 \d+ 秒/,
+  /模型接口未返回有效 JSON/,
+  /模型接口没有返回可读取的回答/,
+  /AI 未返回完整的评分 JSON/,
+  /AI 返回的 needs_review/,
+  /AI 回复缺少学生作答/,
+  /AI 返回的 confidence/,
+  /AI 返回了无效或超出范围的分数/,
+  /AI 返回的分项总分超过满分/,
+  /分项数量错误/,
+  /识别模型未返回有效的学生作答 JSON/,
+  /模型回复未完成/,
+  /Responses 接口未返回已完成的回复/,
+];
+export function transientAiError(error) {
+  if (!error) return false;
+  if (error.code === 'MANUAL_REVIEW_REQUIRED' || error.code === 'QUESTION_CHANGED') return false;
+  if (error.code === 'MODEL_HTTP_ERROR') {
+    const status = Number(error.status);
+    return status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599);
+  }
+  return RETRYABLE_AI_ERRORS.some(pattern => pattern.test(String(error.message || error)));
+}
 export const AUTO_RESUME_LIMIT = 5;
 export function autoResumeError(error) {
   if (error?.code === 'QUESTION_CHANGED') return false;
+  if (transientAiError(error)) return true;
   const message = String(error?.message || error || '');
   if (/手动输入|已切到另一道题|请重新选择|重新选择 DOM|页面来源已变化|DOM 定位已失效|Shadow DOM 已变化|选中的元素类型发生变化/.test(message)) return false;
   if (/提交按钮不可用|提交页面已刷新/.test(message)) return error?.code === 'SUBMIT_BLOCKED';
