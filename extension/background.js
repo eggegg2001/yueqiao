@@ -336,7 +336,7 @@ async function saveReviewRecord(task,image,mode,detail){
     reviewRecordId:record.id,reviewRecordIndex:index,reviewImageHash:image.hash});
 }
 function publicTask(task) {
-  const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,questionNumber,...snapshot}=task;
+  const {conversation,consoleEvents,consoleImage,logs,latest,questionWatch,...snapshot}=task;
   const clean=clone(snapshot);clean.history=(clean.history||[]).slice(-3).map(record=>({...record,...(record.result?{result:{scores:record.result.scores||[],...(Array.isArray(record.result.rounds)?{rounds:record.result.rounds,aggregation:record.result.aggregation,confidenceRound:record.result.confidenceRound}:{})}}:{})}));clean.config.hasKey=Boolean(clean.config.apiKey);clean.config.hasOcrKey=Boolean(clean.config.ocrApiKey);
   for(const key of ['apiKey','keyVersion','ocrApiKey','ocrKeyVersion'])delete clean.config[key];
   return clean;
@@ -1190,6 +1190,14 @@ async function handle(message, sender) {
       await writeTask(fresh);
     });
     await syncMarks(await getTask(task.id));
+    if(message.kind==='question'){
+      const fresh=await getTask(task.id,{runtime:false});
+      try{
+        const info=await readQuestionText(fresh,fresh.config.questionTarget);
+        const text=String(info?.text||'').replace(/\s+/g,' ').trim().slice(0,300);
+        if(text)await patch(task.id,{questionNumber:{text,at:Date.now()}},{runtime:false});
+      }catch{/* 选中的区域暂时读不到文字时保持「已选择」，开始试改前还会再读一次。 */}
+    }
     return;
   }
   if (!panelSender) throw new Error('无权调用扩展操作');

@@ -708,9 +708,11 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
    Always visible; long answers collapse instead of scrolling away. */
 .reference-card { margin-block:14px 0; padding:12px 14px; border:.5px solid var(--line); border-radius:12px; background:var(--paper); }
 .reference-card-row { display:flex; align-items:flex-start; gap:16px; }
-.reference-maxscore { flex:none; display:grid; gap:4px; min-inline-size:52px; }
+.reference-maxscore { flex:none; display:grid; gap:12px; min-inline-size:52px; }
+.reference-meta { display:grid; gap:4px; min-inline-size:0; }
 .reference-score-value { margin:0; color:var(--ink); font-size:20px; font-weight:600; line-height:1.3; white-space:nowrap; }
 .reference-score-value small { color:var(--muted); font-size:12px; font-weight:400; }
+.reference-question-value { margin:0; color:var(--ink); font-size:14px; font-weight:600; line-height:1.4; max-inline-size:120px; overflow-wrap:anywhere; }
 .reference-reference,.advanced.reference-detail { flex:1; min-inline-size:0; }
 .advanced.reference-detail { margin:0; padding:0; border-radius:0; background:transparent; }
 .reference-title { margin:0; color:var(--muted); font-size:12px; font-weight:600; }

@@ -579,7 +579,9 @@ function platformTargets(task) {
     const active=pending===kind,label=active?(target?'取消选择':'选择中，点击取消'):target?'重新选择':'选择'+labels[kind];
     const inputIcon=svg(({image:'image',score:'text-cursor-input',submit:'square-mouse-pointer',question:'clipboard-list'})[kind],20);
     const note=optional?'<p class="hint target-note">选填，选择后自动开启。点选显示当前题号的文字区域；题号文字一旦变化，立即暂停阅卷并发出提醒，避免阅卷平台自动切换到其他题目。</p>':'';
-    return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${active?'选择中…':'已选择'}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
+    const questionNumber=String(task?.questionNumber?.text||'').trim();
+    const status=active?'选择中…':kind==='question'&&questionNumber?`已选择 ${esc(questionNumber)}`:'已选择';
+    return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${status}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
   }).join('')+'</div>';
 }
 function confirmationPage() {
@@ -720,7 +722,9 @@ function referenceCard(task) {
   const reference=String(task.config?.reference||'').trim();
   const max=Number(task.config?.maxScore);
   const score=Number.isFinite(max)&&max>0?`${esc(Number(max.toFixed(8)))}<small> 分</small>`:'—';
-  const scoreBlock=`<div class="reference-maxscore"><h2 class="reference-title">满分</h2><p class="reference-score-value">${score}</p></div>`;
+  const questionNumber=String(task.questionNumber?.text||'').trim();
+  const question=questionNumber?esc(questionNumber):(task.config?.questionTarget?'—':'未选择');
+  const scoreBlock=`<div class="reference-maxscore"><div class="reference-meta"><h2 class="reference-title">满分</h2><p class="reference-score-value">${score}</p></div><div class="reference-meta"><h2 class="reference-title">题号</h2><p class="reference-question-value">${question}</p></div></div>`;
   if(!reference)return `<section class="reference-card is-empty"><div class="reference-card-row">${scoreBlock}<div class="reference-reference"><h2 class="reference-title">参考答案</h2><p class="reference-empty">尚未填写参考答案</p></div></div></section>`;
   const preview=reference.length>140?`${reference.slice(0,140)}…`:reference;
   return `<section class="reference-card"><div class="reference-card-row">${scoreBlock}<details class="advanced reference-detail" data-detail="reference"><summary><div class="reference-text"><h2 class="reference-title">参考答案</h2><p class="reference-preview">${esc(preview)}</p></div></summary><div class="advanced-body reference-body prewrap">${esc(reference)}</div></details></div></section>`;
