@@ -845,6 +845,16 @@ function questionChanged(before,after){
   const detail=from&&to?`（「${from}」→「${to}」）`:from?`（「${from}」→无法读取）`:to?`（无法读取 →「${to}」）`:'（无法读取题号）';
   return Object.assign(new Error(`检测到题号已变化${detail}，已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`),{code:'QUESTION_CHANGED'});
 }
+// 选择题号后，任务名称默认用题号里的文字；用户自己改过名称就不再覆盖。
+async function renameToQuestion(taskId,text){
+  const value=String(text??'').replace(/\s+/g,' ').trim().slice(0,80);
+  if(!value)return;
+  const task=await getTask(taskId,{runtime:false});
+  if(task.nameCustom||task.name===value)return;
+  const tasks=await allTasks();
+  let name;try{name=validateTaskName(value,tasks,taskId);}catch{name=defaultTaskName(tasks);}
+  if(name!==task.name)await patch(taskId,{name});
+}
 async function armQuestionWatch(task){
   const target=task.config?.questionTarget;
   if(!target)return;
@@ -856,6 +866,7 @@ async function armQuestionWatch(task){
     baseline=String(info.text||'').trim();
     if(!baseline)throw questionChanged('','');
     await patch(task.id,{questionNumber:{text:baseline,at:Date.now()}},{runtime:false});
+    await renameToQuestion(task.id,baseline);
   }
   const message={type:'WATCH_QUESTION',target,baseline};
   try{await chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0});}
@@ -879,6 +890,7 @@ async function assertSameQuestion(task,signal){
   if(!watched){
     if(!text)throw questionChanged('','');
     await patch(task.id,{questionNumber:{text,at:Date.now()}},{runtime:false});
+    await renameToQuestion(task.id,text);
   }
 }
 
@@ -1179,7 +1191,7 @@ async function handle(message, sender) {
       try{
         const info=await readQuestionText(fresh,fresh.config.questionTarget);
         const text=String(info?.text||'').replace(/\s+/g,' ').trim().slice(0,300);
-        if(text)await patch(task.id,{questionNumber:{text,at:Date.now()}},{runtime:false});
+        if(text){await patch(task.id,{questionNumber:{text,at:Date.now()}},{runtime:false});await renameToQuestion(task.id,text);}
       }catch{/* 选中的区域暂时读不到文字时保持「已选择」，开始试改前还会再读一次。 */}
     }
     return;

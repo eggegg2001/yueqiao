@@ -187,12 +187,11 @@ dialog .button { margin-block-start: 20px; }
 .model-delete-dialog #model-delete-title { color:var(--danger); }
 .model-delete-dialog .model-delete-name { padding:12px; border-radius:8px; color:var(--danger); background:var(--danger-soft); font-weight:500; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 24px; }
-.disclaimer-dialog { max-inline-size: 440px; max-block-size: 88dvh; }
-.disclaimer-dialog .disclaimer-body { max-block-size: 54dvh; overflow: auto; font-size: 13px; line-height: 1.65; color: var(--muted); padding-inline-end: 4px; }
-.disclaimer-dialog .disclaimer-body h3 { margin: 14px 0 4px; font-size: 13px; color: var(--ink); }
-.disclaimer-dialog .disclaimer-body h3:first-child { margin-block-start: 0; }
-.disclaimer-dialog .disclaimer-body p + p { margin-block-start: 8px; }
-.disclaimer-dialog .disclaimer-body a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+.disclaimer-page .disclaimer-body { font-size: 13px; line-height: 1.65; color: var(--muted); }
+.disclaimer-page .disclaimer-body h3 { margin: 14px 0 4px; font-size: 13px; color: var(--ink); }
+.disclaimer-page .disclaimer-body h3:first-child { margin-block-start: 0; }
+.disclaimer-page .disclaimer-body p + p { margin-block-start: 8px; }
+.disclaimer-page .disclaimer-body a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
 .dialog-actions .button { margin-block-start: 0; }
 dialog pre { font: 12px/1.7 Consolas,monospace; direction: ltr; }
 [hidden] { display: none !important; }

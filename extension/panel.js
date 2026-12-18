@@ -25,22 +25,7 @@ async function cancelActivePick(){
   if(pickCancellation)return pickCancellation;
   if(!localPick&&!taskNow()?.pendingPick)return false;
   const id=currentId;pickRequest++;localPick=null;
-  pickCancellation=(async()=>{await bridge({type:'CANCEL_PICK',id});// 启动时的免责声明：每次打开都必须明确同意才能继续使用。
-async function ensureDisclaimer(){
-  const dialog=document.querySelector('#disclaimer-dialog');
-  if(!dialog)return;
-  dialog.addEventListener('cancel',event=>event.preventDefault());
-  const repo=dialog.querySelector('#disclaimer-repo');if(repo)repo.href=repo.dataset.url;
-  dialog.showModal();
-  document.querySelector('#disclaimer-accept').focus();
-  await new Promise(resolve=>{
-    document.querySelector('#disclaimer-accept').addEventListener('click',()=>{
-      dialog.close();resolve();
-    },{once:true});
-  });
-}
-await ensureDisclaimer();
-await refresh(true);return true;})();
+  pickCancellation=(async()=>{await bridge({type:'CANCEL_PICK',id});await refresh(true);return true;})();
   try{return await pickCancellation;}finally{pickCancellation=null;}
 }
 let taskPage=0,trashPage=0;
@@ -579,6 +564,20 @@ function platformTargets(task) {
     return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${status}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
   }).join('')+'</div>';
 }
+// 新建任务的第一步：先确认免责声明，再进入原有的第一步。
+function disclaimerPage() {
+  return `<div class="wizard disclaimer-page"><section class="question"><h1>免责声明与使用须知</h1><div class="disclaimer-body">
+      <h3>一、AI 阅卷仅供参考，不保证结果准确</h3>
+      <p>本程序通过第三方 AI 模型识别答题卡并给出分数，评分结果可能因模型能力、题目类型、图片清晰度、模板适配等原因出现误判、漏判、分数错误或提交异常。AI 阅卷<strong>并不靠谱</strong>，也不具备官方阅卷效力，请务必自行核对成绩，正式成绩以人工阅卷为准。</p>
+      <h3>二、阅卷事故责任自负</h3>
+      <p>因使用本程序产生的任何阅卷错误、成绩差错、提交错误或延误、漏阅重阅、平台账号或考试相关处置，以及其他直接或间接损失，均由使用者自行承担；开发者不参与、不干预阅卷过程，不承担任何责任。</p>
+      <h3>三、开源与数据安全</h3>
+      <p>本程序已开源，代码公开可审查（<a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">github.com/eggegg2001/yueqiao</a>）。本程序不设服务器，不收集、不上传你的题目、参考答案、学生答卷、成绩、日志或 API Key 等任何敏感数据；除按你的配置直接调用你选择的 AI 接口外，所有数据仅保存在本机浏览器和本地存储中。</p>
+      <p>如因你自行配置的第三方服务、浏览器扩展、设备环境、存储目录被他人访问等原因产生数据泄露，与本程序及开发者无关。</p>
+      <h3>四、使用合规</h3>
+      <p>请确保你有权处理所阅卷的答题卡数据，并遵守所在地区法律法规、考试纪律及所用平台的规定。继续使用即表示你已阅读、理解并同意以上全部内容。</p>
+    </div><footer class="step-footer"><div class="step-actions">${button('下一步 '+svg('arrow',16),'accept-disclaimer','next')}</div></footer></section></div>`;
+}
 function confirmationPage() {
   const page = state.currentPage;
   return `<section class="question page-confirmation">${pageHeading('打开阅卷平台',taskNow())}${platformIntro()}<div class="platform-confirm"><div class="step-actions">${button('我已打开，继续','confirm-page','confirm-continue next',page?.available ? '' : 'disabled')}</div></div></section>`;
@@ -847,7 +846,7 @@ function prepareDisclosures() {
 }
 function syncTaskSurface(){
   const dialog=document.querySelector('#task-sheet'),home=document.querySelector('#task-home');
-  const isTask=['new','wizard','monitor'].includes(view);
+  const isTask=['disclaimer','new','wizard','monitor'].includes(view);
   if(isTask){
     if(!dialog.open){
       home.hidden=false;document.querySelector('#task-sheet-content').append(app);
@@ -867,7 +866,7 @@ function scrollTaskTo(top){if(document.querySelector('#task-sheet').open)documen
 function render() {
   if(view!=='list'&&view!=='monitor')closeTaskMenu();
   const taskDialog=document.querySelector('#task-sheet'),home=document.querySelector('#task-home');
-  const isTask=['new','wizard','monitor'].includes(view);
+  const isTask=['disclaimer','new','wizard','monitor'].includes(view);
   const openingTask=isTask&&!taskDialog.open;
   let restoredList=false;
   if(openingTask){
@@ -916,7 +915,7 @@ function render() {
   const focusAction=focused?.matches('[data-action]') ? {action:focused.dataset.action,kind:focused.dataset.kind,id:focused.dataset.id,mode:focused.dataset.mode,profile:focused.dataset.profile,ocr:focused.dataset.ocr} : null;
   const task = taskNow();
   if(view==='wizard' && step===4 && !(state.modelProfiles || []).length)editingModels.add(currentId);
-  let body = view==='settings'?settingsPage():view === 'new' ? confirmationPage() : view === 'wizard' && task ? wizard(task) : view === 'monitor' && task ? monitor(task) : dashboard();
+  let body = view==='settings'?settingsPage():view === 'disclaimer' ? disclaimerPage() : view === 'new' ? confirmationPage() : view === 'wizard' && task ? wizard(task) : view === 'monitor' && task ? monitor(task) : dashboard();
   app.innerHTML = `<main class="shell">${body}${view==='list'?settingsEntry():''}</main>`;
   syncTaskSurface();
   app.dataset.taskId=currentId || '';
@@ -1231,7 +1230,8 @@ async function action(name, node) {
     await bridge({ type:'OPEN_DEMO', ...(bindCurrent ? {id:currentId} : {}) });
     edits = {};if(bindCurrent){sheet=null;view='wizard';step=0;}await refresh(true); return;
   }
-  if (name === 'new') { quickEdit=null;sheet=null;taskNameDraft=null;currentId=null;step=0;view='new';edits={};await refresh(true);return; }
+  if (name === 'new') { quickEdit=null;sheet=null;taskNameDraft=null;currentId=null;step=0;view='disclaimer';edits={};await refresh(true);return; }
+  if (name === 'accept-disclaimer') { await changeWizardPage(()=>{view='new';render();});return; }
   if (name === 'list') {
     const returningId=currentId;
     if (view === 'wizard' && taskNow() && !running(taskNow())) { await save(); if (taskNow()?.pendingPick) await bridge({ type:'CANCEL_PICK', id:currentId }); }
@@ -1697,7 +1697,7 @@ document.querySelector('#close-image-dialog').addEventListener('click',()=>docum
     },250);
   });
   chrome.runtime.onMessage.addListener((message, sender) => {
-    if (sender.id === chrome.runtime.id && message.type === 'PAGE_CHANGED' && (view === 'new' || view==='monitor' || (view === 'wizard' && step === 0))) void refresh(true);
+    if (sender.id === chrome.runtime.id && message.type === 'PAGE_CHANGED' && (view === 'new' || view === 'disclaimer' || view==='monitor' || (view === 'wizard' && step === 0))) void refresh(true);
     // 用户切到某个任务绑定的阅卷标签页时，只高亮任务列表里的这个任务，不自动打开或切换。
     if (sender.id === chrome.runtime.id && message.type === 'TASK_TAB_ACTIVATED') markActiveTabTask(message.id || null);
   });

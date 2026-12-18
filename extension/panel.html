@@ -60,23 +60,6 @@
     </form>
   </dialog>
   <dialog id="test-dialog" class="test-dialog" aria-labelledby="test-dialog-title"><header><h2 id="test-dialog-title">测试阅卷AI</h2><button type="button" class="button secondary icon-button" id="close-test-dialog" aria-label="关闭连接测试"><img class="ui-icon" src="icons/ui/x.svg" width="18" height="18" alt="" aria-hidden="true"></button></header><div id="test-dialog-feed" role="log" aria-live="polite"></div></dialog>
-  <dialog id="disclaimer-dialog" class="disclaimer-dialog" role="alertdialog" aria-modal="true" aria-labelledby="disclaimer-title" aria-describedby="disclaimer-body">
-    <h2 id="disclaimer-title">免责声明与使用须知</h2>
-    <div id="disclaimer-body" class="disclaimer-body">
-      <h3>一、AI 阅卷仅供参考，不保证结果准确</h3>
-      <p>本程序通过第三方 AI 模型识别答题卡并给出分数，评分结果可能因模型能力、题目类型、图片清晰度、模板适配等原因出现误判、漏判、分数错误或提交异常。AI 阅卷<strong>并不靠谱</strong>，也不具备官方阅卷效力，请务必自行核对成绩，正式成绩以人工阅卷为准。</p>
-      <h3>二、阅卷事故责任自负</h3>
-      <p>因使用本程序产生的任何阅卷错误、成绩差错、提交错误或延误、漏阅重阅、平台账号或考试相关处置，以及其他直接或间接损失，均由使用者自行承担；开发者不参与、不干预阅卷过程，不承担任何责任。</p>
-      <h3>三、开源与数据安全</h3>
-      <p>本程序已开源，代码公开可审查（<a id="disclaimer-repo" data-url="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">github.com/eggegg2001/yueqiao</a>）。本程序不设服务器，不收集、不上传你的题目、参考答案、学生答卷、成绩、日志或 API Key 等任何敏感数据；除按你的配置直接调用你选择的 AI 接口外，所有数据仅保存在本机浏览器和本地存储中。</p>
-      <p>如因你自行配置的第三方服务、浏览器扩展、设备环境、存储目录被他人访问等原因产生数据泄露，与本程序及开发者无关。</p>
-      <h3>四、使用合规</h3>
-      <p>请确保你有权处理所阅卷的答题卡数据，并遵守所在地区法律法规、考试纪律及所用平台的规定。继续使用即表示你已阅读、理解并同意以上全部内容。</p>
-    </div>
-    <div class="dialog-actions">
-      <button type="button" class="button" id="disclaimer-accept">我已阅读并同意</button>
-    </div>
-  </dialog>
   <script type="module" src="panel.js"></script>
 </body>
 </html>
