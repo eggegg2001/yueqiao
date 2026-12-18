@@ -558,7 +558,7 @@ function platformTargets(task) {
     const target=targetOf(kind),optional=kind==='question';
     const active=pending===kind,label=active?(target?'取消选择':'选择中，点击取消'):target?'重新选择':'选择'+labels[kind];
     const inputIcon=svg(({image:'image',score:'text-cursor-input',submit:'square-mouse-pointer',question:'clipboard-list'})[kind],20);
-    const note=optional?'<p class="hint target-note">选填，选择后自动开启。点选显示当前题号的文字区域；题号文字一旦变化，立即暂停阅卷并发出提醒，避免阅卷平台自动切换到其他题目。</p>':'';
+    const note=optional?'<p class="hint target-note">题号文字一旦变化，立即暂停阅卷并发出提醒，避免阅卷平台自动切换到其他题目。</p>':'';
     const questionNumber=String(task?.questionNumber?.text||'').trim();
     const status=active?'选择中…':kind==='question'&&questionNumber?`已选择 ${esc(questionNumber)}`:'已选择';
     return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${status}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
