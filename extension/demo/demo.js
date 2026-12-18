@@ -44,7 +44,7 @@ function restoreQuestion() {
   setQuestionLabel(QUESTION_NUMBER);
 }
 function activeTestDef() {
-  return activeTest?.started && index >= activeTest.from && index < activeTest.from + activeTest.cards ? activeTest.def : null;
+  return activeTest?.started && index >= activeTest.from && index < activeTest.from + activeTest.def.cards ? activeTest.def : null;
 }
 const TEST_DEFS = [
   { id: 'question-change', title: '换题测试', cards: 2, question: '换题测试', placeholder: true,
@@ -220,7 +220,7 @@ function displayScore() {
 async function renderCard(message = '', delayMs = 0) {
   if (activeTest) {
     if (!activeTest.started) { if (index === activeTest.from) { activeTest.started = true; enterTestCard(); } }
-    else if (index >= activeTest.from + activeTest.cards) finishTest();
+    else if (index >= activeTest.from + activeTest.def.cards) finishTest();
   }
   $('#graded-count').textContent = records.length;
   $('#total-count').textContent = CARDS.length;
