@@ -652,7 +652,7 @@ function runtimeFields(c) {
   return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`;
 }
 function maxScoreField(c) {
-  return `<div class="score-setting field reference-maxscore"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></div>`;
+  return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></div>`;
 }
 function scoringSummary(c){
   const floor=Number(c.reviewBelow||0),policy=reviewPolicyOf(c);
@@ -680,8 +680,8 @@ function wizardBody(task) {
     return platformTargets(task);
   }
   if (step === 3) return advanced('material','题干','',materialFields(c))+
-    `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>`+
-    `<section class="grading-section reference-score-section"><h3>参考答案</h3><div class="reference-score-row">${maxScoreField(c)}<div class="grading-fields reference-score-field">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></div></section>`+
+    `<section class="group-card key-information"><h2 class="grading-title">答案</h2><p class="group-description">此页信息将和题目图片一并发给ai模型。</p>${maxScoreField(c)}`+
+    `<section class="grading-section"><h3>参考答案</h3><div class="grading-fields">`+field('参考答案', 'reference', c.reference, { area:true, attrs:'required', placeholder:REFERENCE_EXAMPLE })+`</div></section>`+
     `<section class="grading-section"><h3>评分标准</h3><div class="grading-fields">`+field('评分标准', 'rubric', c.rubric, { area:true, placeholder:rubricExamples.map(example=>example.title+'\n'+example.text).join('\n\n'), placeholderExamples:rubricExamples })+`</div></section>`+
     `<section class="grading-section"><h3>其他评分要求</h3><div class="grading-fields">`+field('其他评分要求','otherRequirements',c.otherRequirements,{area:true,placeholder:'答没写不扣分。单位错不扣分。'})+`</div></section>`+
     `<details class="advanced grading-examples" data-detail="examples"><summary><div class="grading-examples-text"><h3>评价示例</h3><span class="hint">可以列举多个。每条写示范作答、对应得分和给分理由。</span></div></summary><div class="grading-fields advanced-body">`+field('评价示例','examples',c.examples,{area:true,optional:true,placeholder:'示例1：学生写 3×2-5=1(cm)，给 3 分。\n示例2：只写结果 1cm，未写过程，给 1 分。'})+`</div></details></section>`;
@@ -714,12 +714,16 @@ function wizard(task) {
   return `<div class="wizard"><section class="question">${pageHeading(title,task)}${subtitle}${errorBox(task)}<div class="form-fields">${wizardBody(task)}</div><footer class="step-footer">${footer}</footer></section></div>`;
 }
 // The reference answer sits directly under the task name so a teacher can see at
-// a glance which question this task grades. Long answers collapse, not scroll away.
+// a glance which question this task grades. 满分 sits on its left. Long answers
+// collapse, not scroll away.
 function referenceCard(task) {
   const reference=String(task.config?.reference||'').trim();
-  if(!reference)return `<section class="reference-card is-empty"><h2 class="reference-title">参考答案</h2><p class="reference-empty">尚未填写参考答案</p></section>`;
+  const max=Number(task.config?.maxScore);
+  const score=Number.isFinite(max)&&max>0?`${esc(Number(max.toFixed(8)))}<small> 分</small>`:'—';
+  const scoreBlock=`<div class="reference-maxscore"><h2 class="reference-title">满分</h2><p class="reference-score-value">${score}</p></div>`;
+  if(!reference)return `<section class="reference-card is-empty"><div class="reference-card-row">${scoreBlock}<div class="reference-reference"><h2 class="reference-title">参考答案</h2><p class="reference-empty">尚未填写参考答案</p></div></div></section>`;
   const preview=reference.length>140?`${reference.slice(0,140)}…`:reference;
-  return `<details class="advanced reference-card" data-detail="reference"><summary><div class="reference-text"><h2 class="reference-title">参考答案</h2><p class="reference-preview">${esc(preview)}</p></div></summary><div class="advanced-body reference-body prewrap">${esc(reference)}</div></details>`;
+  return `<section class="reference-card"><div class="reference-card-row">${scoreBlock}<details class="advanced reference-detail" data-detail="reference"><summary><div class="reference-text"><h2 class="reference-title">参考答案</h2><p class="reference-preview">${esc(preview)}</p></div></summary><div class="advanced-body reference-body prewrap">${esc(reference)}</div></details></div></section>`;
 }
 function monitorOverview(task) {
   const configuring=!running(task)&&needsConfiguration(task);

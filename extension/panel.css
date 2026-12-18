@@ -391,12 +391,6 @@ textarea[data-autosize],.rubric-editor textarea[data-autosize] { display:block; 
 .advanced .hint { font-size:12px; }
 .key-information .grading-section { margin-block-start:22px; }
 .key-information h3 { font-size:16px; font-weight:600; }
-.reference-score-row { display:flex; align-items:flex-start; gap:16px; }
-.reference-score-row .reference-maxscore { flex:none; display:grid; gap:8px; margin:0; }
-.reference-score-row .reference-maxscore > .grading-title { font-size:14px; font-weight:600; line-height:1.4; }
-.reference-score-row .reference-score-field { flex:1; min-inline-size:120px; margin:0; }
-.reference-score-row .reference-score-field .field { margin-block-end:0; }
-.reference-score-row .field-alert { grid-column:1 / -1; }
 .score-setting { justify-content:flex-start; flex-wrap:wrap; gap:12px; margin-block:20px 0; }
 .score-setting > .grading-title { font-size:16px; }
 .number-control { inline-size:126px; }
@@ -710,18 +704,23 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .needs-attention { outline:2px solid var(--focus); outline-offset:3px; animation:needs-attention 900ms ease 2; }
 @keyframes needs-attention { 0%,100% { outline-color:var(--focus); } 50% { outline-color:transparent; } }
 
-/* Reference answer under the task name: always visible, collapses when long. */
+/* Reference answer under the task name: 满分 on the left, 参考答案 on the right.
+   Always visible; long answers collapse instead of scrolling away. */
 .reference-card { margin-block:14px 0; padding:12px 14px; border:.5px solid var(--line); border-radius:12px; background:var(--paper); }
-.advanced.reference-card { padding:0; }
+.reference-card-row { display:flex; align-items:flex-start; gap:16px; }
+.reference-maxscore { flex:none; display:grid; gap:4px; min-inline-size:52px; }
+.reference-score-value { margin:0; color:var(--ink); font-size:20px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.reference-score-value small { color:var(--muted); font-size:12px; font-weight:400; }
+.reference-reference,.advanced.reference-detail { flex:1; min-inline-size:0; }
+.advanced.reference-detail { margin:0; padding:0; border-radius:0; background:transparent; }
 .reference-title { margin:0; color:var(--muted); font-size:12px; font-weight:600; }
 .reference-preview { margin-block-start:6px; overflow:hidden; color:var(--ink); font-size:14px; line-height:1.7; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
 .reference-empty { margin-block-start:6px; color:var(--muted); font-size:12px; }
-.advanced.reference-card > summary { padding:12px 14px; border-radius:12px; background:transparent; }
-.advanced.reference-card[open] > summary { border-radius:12px 12px 0 0; }
-.advanced.reference-card > .advanced-body { padding:0 14px 12px; }
-.advanced.reference-card[open] .reference-preview { display:none; }
+.advanced.reference-detail > summary { padding:0; border-radius:0; background:transparent; }
+.advanced.reference-detail > .advanced-body { padding:8px 0 0; }
+.advanced.reference-detail[open] .reference-preview { display:none; }
 .reference-body { max-block-size:320px; overflow:auto; font-size:14px; line-height:1.7; }
-@media(hover:hover) and (pointer:fine) { .advanced.reference-card > summary:hover { background:var(--surface); } }
+@media(hover:hover) and (pointer:fine) { .advanced.reference-detail > summary:hover { background:transparent; } }
 
 /* Task name and its page button share one line on the monitoring page. */
 .monitor-heading .task-name-row { align-items:center; gap:10px; }
