@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, validateConfig, validateModelSettings, validateScoringSettings, textSimilarity, digest, redact, jsonObjects, apiUrl, autoResumeError, AUTO_RESUME_LIMIT } from './lib/core.js';
+import { DEFAULT_CONFIG, validateConfig, validateModelSettings, validateScoringSettings, digest, redact, jsonObjects, apiUrl, autoResumeError, AUTO_RESUME_LIMIT } from './lib/core.js';
 import { grade, request, listModels, connectWithRetry } from './lib/ai.js';
 import { ocrConfig, resolveModelConfig, requiresKey } from './lib/models.js';
 import {makeModelProfile,publicModelProfile,modelProfilePatch,modelProfileChange,invalidateModelTests,sameModelConnection} from './lib/model-profiles.js';
@@ -698,7 +698,7 @@ async function launch(task, mode) {
     await trace(task.id,'task',mode==='trial'?'开始试改':mode==='run'?'开始正式阅卷':'开始连接测试',{任务ID:task.id,标签页:task.tabId,页面:sourceSummary(task.url),模型:task.config.model,阅卷方式:task.config.gradingMode,满分:task.config.maxScore,轮次:task.config.rounds,合分:task.config.aggregation,提交间隔秒:task.config.cardDelay,等待下一题超时秒:task.config.nextTimeout,请求超时秒:task.config.requestTimeout},'start');
     if(mode!=='test'){
       await syncMarks(task).catch(()=>{});
-      if(task.config.questionTarget)await armQuestionWatch(task).catch(error=>trace(task.id,'task','题号监测未能启动',{原因:error.message||'未知'},'warn'));
+      if(task.config.questionTarget)await armQuestionWatch(task);
       // Starting a task explicitly selects its own floating view. Later background
       // updates from other tasks cannot replace the task the user is viewing.
       if(!resuming)await chrome.tabs.sendMessage(task.tabId,{type:'EXECUTION_UPDATE',task:executionState(await getTask(task.id)),select:true},{frameId:0}).catch(()=>{});
@@ -839,62 +839,47 @@ async function readQuestionText(task,target){
   if(!response?.ok||response.protocol!==2)throw new Error(response?.error||'无法读取题号');
   return response.data;
 }
+function questionChanged(before,after){
+  const show=value=>String(value??'').replace(/\s+/g,' ').trim().slice(0,120);
+  const from=show(before),to=show(after);
+  const detail=from&&to?`（「${from}」→「${to}」）`:from?`（「${from}」→无法读取）`:to?`（无法读取 →「${to}」）`:'（无法读取题号）';
+  return Object.assign(new Error(`检测到题号已变化${detail}，已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`),{code:'QUESTION_CHANGED'});
+}
 async function armQuestionWatch(task){
   const target=task.config?.questionTarget;
   if(!target)return;
   const fresh=await getTask(task.id,{runtime:false});
-  let baseline=fresh.questionNumber?.text;
+  let baseline=String(fresh.questionNumber?.text||'').trim();
   if(!baseline){
-    const info=await readQuestionText(fresh,target);
+    let info;
+    try{info=await readQuestionText(fresh,target);}catch(error){throw Object.assign(questionChanged('',''),{cause:error});}
     baseline=String(info.text||'').trim();
-    if(!baseline)throw new Error('题号内容为空，请重新选择题号');
+    if(!baseline)throw questionChanged('','');
     await patch(task.id,{questionNumber:{text:baseline,at:Date.now()}},{runtime:false});
   }
   const message={type:'WATCH_QUESTION',target,baseline};
   try{await chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0});}
   catch{await inject(task,target.frameId??0);await chrome.tabs.sendMessage(task.tabId,message,{frameId:target.frameId??0});}
 }
-// A run outlives the question it was started on: platforms normally swap the
-// answer card in place, but a teacher can also move to another question. The
-// bound page's own text decides, so a new card is never read as a new question:
-// only a substantially different question region stops the run.
-const SAME_QUESTION=.5;
-// Text shorter than this cannot be judged; comparing it would only add noise.
-const comparable=(before,now,min)=>String(before??'').trim().length>=min&&String(now??'').trim().length>=min;
+// A run outlives the question it was started on. The bound question-number
+// element decides: any change, empty content or a missing element stops the run
+// so a paper is never filled into another question's score box.
 async function assertSameQuestion(task,signal){
-  if(task.config.questionTarget){
-    try{
-      const number=await dom(task,task.config.questionTarget,'QUESTION_TEXT',{},signal);
-      const watched=task.questionNumber?.text;
-      if(watched&&number.text!==watched)throw Object.assign(new Error(`检测到题号已变化（「${watched}」→「${number.text||'无法读取'}」），已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`),{code:'QUESTION_CHANGED'});
-      if(!watched&&number.text)await patch(task.id,{questionNumber:{text:number.text,at:Date.now()}},{runtime:false});
-    }catch(error){
-      if(error?.code==='QUESTION_CHANGED')throw error;
-      signal.throwIfAborted();
-      await trace(task.id,'task','无法读取题号，本次填分照常进行',{原因:error?.message||'未知'},'warn');
-    }
+  const target=task.config.questionTarget;
+  if(!target)return;
+  let number;
+  try{number=await dom(task,target,'QUESTION_TEXT',{},signal);}
+  catch(error){
+    signal.throwIfAborted();
+    throw questionChanged(task.questionNumber?.text,'');
   }
-  const targets=[...(task.config.scoreTargets||[]),task.config.imageTarget].filter(Boolean);
-  let current=null,lastError=null;
-  for(const target of targets){
-    try{current=await dom(task,target,'QUESTION_INFO',{},signal);break;}
-    catch(error){if(signal.aborted)throw signal.reason;lastError=error;}
+  const watched=task.questionNumber?.text;
+  const text=String(number?.text??'').trim();
+  if(watched&&text!==watched)throw questionChanged(watched,text);
+  if(!watched){
+    if(!text)throw questionChanged('','');
+    await patch(task.id,{questionNumber:{text,at:Date.now()}},{runtime:false});
   }
-  if(!current){await trace(task.id,'task','无法读取题目区域，本次填分照常进行',{原因:lastError?.message||'未知'},'warn');return;}
-  signal.throwIfAborted();
-  const changed=()=>Object.assign(new Error('检测到阅卷页面已切到另一道题，已暂停。请回到原来的题目再继续。'),{code:'QUESTION_CHANGED'});
-  const watched=task.questionWatch;
-  const remember=()=>patch(task.id,{questionWatch:{text:current.text,heading:current.heading,path:current.path,at:Date.now()}},{runtime:false});
-  if(!watched?.text)return remember();
-  // A different page path is a different question; query-string churn alone is not.
-  if(current.path&&watched.path&&current.path!==watched.path)throw changed();
-  // Two independent signals: the question's own headings, and the region's text.
-  // Either one collapsing means the page moved on; a new answer card moves neither.
-  if(comparable(watched.heading,current.heading,4)&&textSimilarity(watched.heading,current.heading)<SAME_QUESTION)throw changed();
-  if(comparable(watched.text,current.text,12)&&textSimilarity(watched.text,current.text)<SAME_QUESTION)throw changed();
-  // Rolling baseline: per-paper details such as a student number, a counter or a
-  // status line must never accumulate into a false switch.
-  if(current.text!==watched.text||current.heading!==watched.heading||current.path!==watched.path)await remember();
 }
 
 async function submitGraded(task,image,result,signal,mode){
@@ -1158,11 +1143,10 @@ async function handle(message, sender) {
       let senderOrigin=null;try{senderOrigin=new URL(sender.url).origin;}catch{}
       if(senderOrigin!==task.origin)throw new Error('页面无权调用此操作');
       if(task.questionNumber?.text&&message.baseline!==task.questionNumber.text)return {ok:true,ignored:true};
-      const before=String(message.baseline??'').slice(0,120),after=String(message.text??'').slice(0,120);
-      const reason=`检测到题号已变化（「${before}」→「${after||'无法读取'}」），已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`;
-      await trace(task.id,'task','题号发生变化，立即暂停任务',{原题号:before,当前题号:after,原因:message.reason||''},'error').catch(()=>{});
+      const error=questionChanged(message.baseline,message.text),reason=error.message;
+      await trace(task.id,'task','题号发生变化，立即暂停任务',{原题号:String(message.baseline??'').slice(0,120),当前题号:String(message.text??'').slice(0,120),原因:message.reason||''},'error').catch(()=>{});
       const runner=runners.get(task.id);
-      if(runner)runner.abort(Object.assign(new Error(reason),{code:'QUESTION_CHANGED'}));
+      if(runner)runner.abort(error);
       else if(['running','trial'].includes(task.status)){
         const latest=await patch(task.id,{status:task.status==='trial'?'draft':'paused',phase:'',error:reason,review:null});
         await startPauseAlarm(latest,'任务已暂停',`任务「${latest.name}」${reason}`).catch(()=>{});
@@ -1184,7 +1168,7 @@ async function handle(message, sender) {
       else if (message.kind === 'question') config.questionTarget = target;
       else config.scoreTargets = [target];
       fresh.config = config; fresh.pendingPick = null; fresh.error = '';
-      if(message.kind!=='question'){fresh.trial = null;fresh.questionWatch = null;}
+      if(message.kind!=='question')fresh.trial = null;
       else fresh.questionNumber = null;
       fresh.updatedAt = Date.now();
       await writeTask(fresh);
@@ -1220,7 +1204,7 @@ async function handle(message, sender) {
         await clearMarks(task);
         const config = clone(task.config); config.imageTarget = null; config.scoreTargets = []; config.submitTarget = null; config.questionTarget = null;
         await patch(task.id, { tabId: tab.id, origin: new URL(demoUrl()).origin, url: demoUrl(), tabTitle: '模拟阅卷平台 · 数学第 37 题',
-          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '', questionWatch: null, questionNumber: null });
+          config, pendingPick: null, trial: null, status: 'draft', phase: '', wizardStep: 0, error: '', questionNumber: null });
       }
       return { tabId: tab.id };
     }
@@ -1269,7 +1253,7 @@ async function handle(message, sender) {
       await clearMarks(task);
       const config = clone(task.config);config.imageTarget=null;config.scoreTargets=[];config.submitTarget=null;config.questionTarget=null;
       return publicTask(await patch(task.id,{tabId:tab.id,url,origin:new URL(url).origin,tabTitle:tabPageName(tab.title,url,'阅卷模拟测试'),config,
-        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:'',questionWatch:null,questionNumber:null}));
+        trial:null,status:'draft',wizardStep:0,wizardVersion:5,pendingPick:null,error:'',questionNumber:null}));
     }
     case 'SAVE': return publicTask(await lock('task-names',()=>lock(message.id, async () => {
       const task = await getTask(message.id);

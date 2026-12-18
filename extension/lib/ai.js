@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, retryAttempts } from './core.js';
+import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, jsonObjects, parseResult, aggregateResults, validateModelSettings, ManualReviewError, neverReviews, retryAttempts } from './core.js';
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
@@ -81,7 +81,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   if(config.gradingMode==='ocr') {
     const response=await exchange(0,buildOcrPrompt(),{stage:'ocr',config:ocrConfig(config),image});
     const value=jsonObjects(response.text).filter(v=>v && ('student_answer' in v || 'needs_review' in v)).at(-1);
-    if(value?.needs_review===true) throw new ManualReviewError(value.feedback || '无法可靠识别学生作答',{reason:String(value.feedback||'').slice(0,2000),scores:[],confidence:null,student_answer:typeof value.student_answer==='string'?value.student_answer.slice(0,20000):''});
+    if(value?.needs_review===true && !neverReviews(config)) throw new ManualReviewError(value.feedback || '无法可靠识别学生作答',{reason:String(value.feedback||'').slice(0,2000),scores:[],confidence:null,student_answer:typeof value.student_answer==='string'?value.student_answer.slice(0,20000):''});
     if(!value || typeof value.student_answer!=='string' || typeof value.needs_review!=='boolean' || typeof value.feedback!=='string' || !value.feedback.trim()) throw new Error('识别模型未返回有效的学生作答 JSON');
     studentText=value.student_answer;
   }
@@ -103,8 +103,8 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   for (let index = 0; index < Number(config.rounds); index++) results.push(await scoreOnce());
   const final={...aggregateResults(results,config),...(studentText!==null?{ocrText:studentText}:{})};
   // Only the teacher's own confidence floor is filtered by reviewPolicy. A model
-  // that answered needs_review already stopped inside parseResult and always
-  // reaches a teacher, whatever the policy says.
+  // that answered needs_review stopped inside parseResult when manual review is
+  // enabled by the scoring settings; otherwise its answer is used as returned.
   const floor=Number(config.reviewBelow||0);
   if(!(floor>0) || !(final.confidence<floor)) return final;
   const percent=value=>`${Math.round(Number(value)*100)}%`;

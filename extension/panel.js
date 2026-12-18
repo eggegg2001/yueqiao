@@ -618,7 +618,8 @@ function reviewFields(c) {
   if(!(value>0))return floor;
   const policy=reviewPolicyOf(c),times=retryTimesOf(c);
   const aggregation=['review','average','mode','modeReview','confidence'].includes(c.retryAggregation)?c.retryAggregation:'modeReview';
-  const hint=policy==='trust'?'低于设定值也照常填分。AI 主动要求复核时仍然会暂停等你核对。':policy==='retry'?`低于设定值时再请求 ${times} 次评分，第 1 次和这 ${times} 次一起按下面的方式合分。AI 主动要求复核时仍然会暂停等你核对。`:'低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。AI 主动要求复核时同样会暂停。';
+  const aiNote=neverReviews({...c,reviewBelow:value,reviewPolicy:policy})?'AI 主动要求复核时不会暂停，照常按结果处理。':'AI 主动要求复核时会暂停等你核对。';
+  const hint=policy==='trust'?`低于设定值也照常填分。${aiNote}`:policy==='retry'?`低于设定值时再请求 ${times} 次评分，第 1 次和这 ${times} 次一起按下面的方式合分。${aiNote}`:`低于设定值时这份答卷不填分，任务暂停并提示，等你核对后再继续。${aiNote}`;
   return floor+
     selectField('如何处理','reviewPolicy',policy,[['review','请求复核'],['trust','完全信任AI'],['retry','再次尝试']])+
     (policy==='retry'?selectField('再请求几次评分','retryTimes',times,[[1,'1 次（共 2 次）'],[2,'2 次（共 3 次）'],[3,'3 次（共 4 次）'],[4,'4 次（共 5 次）'],[5,'5 次（共 6 次）']]):'')+

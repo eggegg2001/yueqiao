@@ -12,7 +12,7 @@ export function abortable(operation,signal) {
 // Only reads may be replayed after a lost reply. A queued DOM write can still
 // reach the page later, so every delivery also carries a wall-clock deadline.
 export async function pageCommand({message,send,reconnect,signal,timeoutMs=20000,onRetry=()=>{},operationId=crypto.randomUUID()}) {
-  const reads=new Set(['PING','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','CHECK_SCORE','QUESTION_INFO','QUESTION_TEXT']);
+  const reads=new Set(['PING','IMAGE_INFO','IMAGE_STATE','READ_IMAGE','CHECK_DOM','CHECK_SCORE','QUESTION_TEXT']);
   for(let attempt=0;attempt<2;attempt++){
     signal?.throwIfAborted();
     const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(new DOMException('Page response timeout','TimeoutError')),timeoutMs);

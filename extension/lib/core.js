@@ -113,7 +113,9 @@ export function validateConfig(c,{runtime=true}={}) {
 // True when the current scoring settings can never pause a paper for manual
 // review: the confidence floor is off, the model is fully trusted, or retries
 // end with an aggregation that never stops (average / mode / confidence). A model
-// asking for review itself (needs_review) is not a setting and is not covered.
+// asking for review itself (needs_review) follows the same setting: when this is
+// true, the decision is left to the teacher's configuration and the AI cannot
+// pause the run on its own.
 export function neverReviews(c) {
   const config = { ...DEFAULT_CONFIG, ...(c || {}) };
   const floor = Number(config.reviewBelow || 0);
@@ -262,7 +264,7 @@ export function parseResult(text, c) {
   if (!candidates.length) throw new Error('AI 未返回完整的评分 JSON，请检查模型和提示词');
   const v = candidates.at(-1);
   if (typeof v.needs_review !== 'boolean') throw new Error('AI 返回的 needs_review 必须是 true 或 false');
-  if (v.needs_review === true) throw new ManualReviewError(v.feedback || '模型无法可靠识别当前图片', reviewDetail(v));
+  if (v.needs_review === true && !neverReviews(c)) throw new ManualReviewError(v.feedback || '模型无法可靠识别当前图片', reviewDetail(v));
   const scores = v.scores ?? (c.scoreTargets.length === 1 ? [v.score] : null);
   validateScores(scores, c);
   if (typeof v.student_answer !== 'string' || typeof v.feedback !== 'string' || !v.feedback.trim()) throw new Error('AI 回复缺少学生作答或有效评分理由');
