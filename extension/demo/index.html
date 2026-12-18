@@ -10,7 +10,7 @@
   <header class="exam-header"><span>模拟阅卷</span></header>
   <nav class="exam-toolbar" aria-label="阅卷工具栏">
     <div class="task-info"><span>题块:37</span><span class="task-count">我的已阅/我的任务 <strong id="graded-count">0</strong>/<span id="total-count">48</span></span></div>
-    <div class="toolbar-actions"><button type="button" id="show-answer" data-action="answer">查看答案</button><button type="button" id="show-history" data-action="history">阅卷历史</button></div>
+    <div class="toolbar-actions"><button type="button" id="show-tests" data-action="tests">测试</button><button type="button" id="show-answer" data-action="answer">查看答案</button><button type="button" id="show-history" data-action="history">阅卷历史</button></div>
   </nav>
   <main id="grading-workspace" class="grading-workspace">
     <section class="paper-column" aria-label="当前学生答题卡">
@@ -37,6 +37,7 @@
   <dialog id="answer-dialog" class="platform-dialog" aria-labelledby="answer-title"><div class="dialog-heading"><h2 id="answer-title">查看答案</h2><button type="button" data-close="answer-dialog" aria-label="关闭答案">关闭</button></div><div id="answer-content" class="answer-content"></div></dialog>
   <dialog id="history-dialog" class="platform-dialog history-dialog" aria-labelledby="history-title"><div class="dialog-heading"><h2 id="history-title">阅卷历史</h2><button type="button" data-close="history-dialog" aria-label="关闭阅卷历史">关闭</button></div><div id="history-content" class="history-content"></div></dialog>
   <dialog id="history-image-dialog" class="platform-dialog history-image-dialog" aria-labelledby="history-image-title"><div class="dialog-heading"><h2 id="history-image-title">答卷原图</h2><button type="button" data-close="history-image-dialog" aria-label="关闭原图">关闭</button></div><div class="history-original-content"><img id="history-original" alt="答卷原图"></div></dialog>
+  <dialog id="tests-dialog" class="platform-dialog tests-dialog" aria-labelledby="tests-title"><div class="dialog-heading"><h2 id="tests-title">测试</h2><button type="button" data-close="tests-dialog" aria-label="关闭测试">关闭</button></div><div id="tests-content" class="tests-content"></div></dialog>
   <link rel="stylesheet" href="../motion.css">
   <script src="../content.js"></script>
   <script src="../execution.js"></script>
