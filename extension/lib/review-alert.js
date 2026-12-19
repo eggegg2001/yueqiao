@@ -28,17 +28,18 @@ export async function stopReviewAlert(eventId){
 // the browser itself: a badged icon and a system notification that survives until
 // the teacher deals with the paper.
 const BADGE='!',DEFAULT_TITLE='阅桥：有答卷等待人工复核';
+const tr=text=>globalThis.__yueI18n?globalThis.__yueI18n.t(text):text;
 export async function showReviewBadge(text=BADGE,title=DEFAULT_TITLE){
   try{
     await chrome.action.setBadgeBackgroundColor({color:'#b42318'});
     await chrome.action.setBadgeText({text});
-    await chrome.action.setTitle({title:text?title:'打开阅桥'});
+    await chrome.action.setTitle({title:text?title:tr('打开阅桥')});
   }catch{}
 }
 export async function clearReviewBadge(){
   try{
     await chrome.action.setBadgeText({text:''});
-    await chrome.action.setTitle({title:'打开阅桥'});
+    await chrome.action.setTitle({title:tr('打开阅桥')});
   }catch{}
 }
 // Blink a few times so the change catches the eye, then leave it lit.
@@ -55,7 +56,7 @@ export async function notifyReview(taskId,title,message){
       type:'basic',iconUrl:'icons/yueqiao-128.png',title,message,
       // Stays in the system tray until the teacher dismisses or opens it.
       requireInteraction:true,priority:2,
-      buttons:[{title:'打开阅桥'}],
+      buttons:[{title:tr('打开阅桥')}],
     });
   }catch{}
 }

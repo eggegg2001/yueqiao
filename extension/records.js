@@ -1,5 +1,8 @@
 import {exportJSON} from './lib/export-json.js';
 import {taskDirectories} from './lib/data-location.js';
+import './lib/i18n.js';
+const i18n=globalThis.__yueI18n;
+await i18n.loadLanguage();
 const params=new URL(location.href).searchParams,taskId=params.get('task'),developer=params.get('view')==='developer';
 if(developer&&params.get('embedded')==='1')document.documentElement.classList.add('embedded-records');
 const $=selector=>document.querySelector(selector),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -190,4 +193,5 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   refreshTimer=setTimeout(()=>{refreshTimer=null;if(!document.hidden)void refresh();},750);
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});
+i18n.observe(document.documentElement);
 filters();await refresh(true);setInterval(()=>{if(!document.hidden)void refresh();},developer?4000:30000);

@@ -1,4 +1,6 @@
 import { PROVIDERS, modelInfo, imageCapable, requiresKey, resolveModelConfig, ocrConfig } from './models.js';
+import './i18n.js';
+const tr=(text,vars)=>globalThis.__yueI18n?globalThis.__yueI18n.t(text,vars):(vars?text.replace(/\{(\w+)\}/g,(m,k)=>k in vars?String(vars[k]):m):text);
 export { PROVIDERS } from './models.js';
 
 export class ManualReviewError extends Error {
@@ -6,7 +8,7 @@ export class ManualReviewError extends Error {
   // asks for review. Pausing discards that answer, so keep it on the error and
   // show it, otherwise the teacher sees a reason with no number to check.
   constructor(reason, detail = {}){
-    super(`需要人工复核：${String(reason).slice(0,300)}`);
+    super(tr('需要人工复核：{reason}',{reason:String(reason).slice(0,300)}));
     this.name='ManualReviewError';
     this.code='MANUAL_REVIEW_REQUIRED';
     this.review = { reason: String(reason).slice(0,2000), ...detail };

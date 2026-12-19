@@ -4,6 +4,11 @@ import {createTaskMotion,reducedMotion,appear} from './lib/motion.js';
 import {restartCount,taskProgress} from './lib/task-run.js';
 import {REFERENCE_EXAMPLE,RUBRIC_EXAMPLES as rubricExamples} from './lib/grading-examples.js';
 import {updateTaskList} from './lib/task-list.js';
+import './lib/i18n.js';
+
+const i18n=globalThis.__yueI18n;
+const storedLanguage=await i18n.loadLanguage();
+const t=i18n.t;
 
 const bridge = async message => {
   const response = await chrome.runtime.sendMessage(message);
@@ -19,7 +24,7 @@ const icons = {
 };
 const svg = (name, size = 18) => `<img class="ui-icon" src="icons/ui/${icons[name] || name}.svg" width="${size}" height="${size}" alt="" aria-hidden="true">`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
-let state = { tasks: [], tabs: [] }, currentId = null, view = 'list', step = 0, edits = {}, busy = false, launchConfirmed = false;
+let state = { tasks: [], tabs: [] }, currentId = null, view = storedLanguage ? 'list' : 'language', step = 0, edits = {}, busy = false, launchConfirmed = false;
 let localPick = null,pickRequest=0,pickCancellation=null;
 async function cancelActivePick(){
   if(pickCancellation)return pickCancellation;
@@ -369,7 +374,7 @@ function reviewCard(task) {
   const total=scores.reduce((a,b)=>a+b,0);
   const hasScore=scores.length>0;
   const confidence=typeof r.confidence==='number'?`${Math.round(r.confidence*100)}%`:'模型未给出';
-  const reason=String(r.reason || task.error || '').replace(/^需要人工复核[:：]\s*/,'');
+  const reason=String(r.reason || task.error || '').replace(/^(?:需要人工复核|Manual review required)[:：]\s*/,'');
   const split=scores.length>1?`<p class="review-split">各框：${scores.map(v=>esc(Number(v.toFixed(8)))).join(' / ')}</p>`:'';
   return `<div class="callout error review-card" role="alert"><strong class="review-title">需人工复核，这份答卷没有填分</strong><p class="review-numbers"><span>AI 建议 ${hasScore?esc(Number(total.toFixed(8)))+' 分':'未给出分数'}</span><span>置信度 ${confidence}</span></p>${split}${reason?`<p class="review-reason">${esc(reason)}</p>`:''}${r.student_answer?`<p class="review-label">AI 识别到的作答</p><p class="prewrap review-answer">${esc(r.student_answer)}</p>`:''}<p class="review-action">核对后点「继续」会重新评这张卡；若你已人工填分并提交，等下一张答题卡出现后再继续。<a href="#" data-action="open-review-settings">在哪里设置复核条件</a></p></div>`;
 }
@@ -540,7 +545,8 @@ function trashContent(){
 }
 function aboutPage(){
   const version=globalThis.chrome?.runtime?.getManifest?.().version;
-  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="https://hwrite.cn/legal/contact.html" target="_blank" rel="noopener noreferrer">hwrite.cn/legal/contact.html ${svg('external-link',14)}</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>隐私政策</dt><dd><a href="https://hwrite.cn/yq/privacy.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/privacy.html ${svg('external-link',14)}</a></dd></div><div><dt>免责声明</dt><dd><a href="https://hwrite.cn/yq/disclaimer.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/disclaimer.html ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">eggegg2001/yueqiao ${svg('external-link',14)}</a></dd></div></dl></section>`;
+  const language=i18n.getLanguage();
+  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><section class="group-card language-setting"><h2 class="grading-title">语言</h2><div class="language-choices" data-i18n-skip>${button('中文','set-language','secondary'+(language==='zh'?' active':''),`data-language="zh" aria-pressed="${language==='zh'}"`)}${button('English','set-language','secondary'+(language==='en'?' active':''),`data-language="en" aria-pressed="${language==='en'}"`)}</div></section><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="https://hwrite.cn/legal/contact.html" target="_blank" rel="noopener noreferrer">hwrite.cn/legal/contact.html ${svg('external-link',14)}</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>隐私政策</dt><dd><a href="https://hwrite.cn/yq/privacy.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/privacy.html ${svg('external-link',14)}</a></dd></div><div><dt>免责声明</dt><dd><a href="https://hwrite.cn/yq/disclaimer.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/disclaimer.html ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">eggegg2001/yueqiao ${svg('external-link',14)}</a></dd></div></dl></section>`;
 }
 function settingsPage(){
   const label=settingsTabs.find(([id])=>id===settingsTab)[1];
@@ -564,8 +570,23 @@ function platformTargets(task) {
     return `<section class="target-section ${active?'is-picking':''} ${target?'is-selected':''}" data-target-section="${kind}" aria-label="${labels[kind]}"><div class="target-control"><div class="target-status" ${target?'':'hidden'}><strong>${inputIcon}${labels[kind]}</strong><div class="target-status-line"><span role="status">${status}</span>${kind==='image'&&target?button('预览原图','preview','text-button'):''}${optional&&target?button('移除','remove-target','text-button',`data-kind="question" aria-label="移除题号监测"`):''}</div></div>${button((!target&&!active?inputIcon:'')+label,'pick','pick-control secondary '+(active?'active':''),`data-kind="${kind}" aria-label="${label}${target?labels[kind]:''}" aria-pressed="${active}" ${task?'':'disabled'}`)}</div>${note}</section>`;
   }).join('')+'</div>';
 }
+// 第一次打开阅桥：先选界面语言，之后可在设置 → 关于里修改。
+function languagePage() {
+  return `<div class="wizard language-page" data-i18n-skip><section class="question"><h1>语言 Language</h1><div class="step-actions language-choices">${button('中文','choose-language','secondary',`data-language="zh"`)}${button('English','choose-language','secondary',`data-language="en"`)}</div></section></div>`;
+}
 // 新建任务的第一步：先确认免责声明，再进入原有的第一步。
 function disclaimerPage() {
+  if(i18n.getLanguage()==='en')return `<div class="wizard disclaimer-page"><section class="question"><h1>Disclaimer and Terms of Use</h1><div class="disclaimer-body">
+      <h3>1. AI grading is for reference only and accuracy is not guaranteed</h3>
+      <p>This program uses third-party AI models to recognize answer sheets and give scores. Results may contain misjudgments, missed items, wrong scores, or submission errors due to model capability, question type, image quality, template matching, and other factors. AI grading is <strong>not reliable</strong> and has no official grading validity. Always check scores yourself; official scores are those from manual grading.</p>
+      <h3>2. You are responsible for grading incidents</h3>
+      <p>Any grading errors, score mistakes, submission errors or delays, missed or repeated grading, platform account or exam-related actions, and any other direct or indirect losses caused by using this program are borne by the user. The developer does not participate in or interfere with the grading process and assumes no liability.</p>
+      <h3>3. Open source and data safety</h3>
+      <p>This program is open source and the code is publicly reviewable (<a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">github.com/eggegg2001/yueqiao</a>). The program runs no server and does not collect or upload your questions, reference answers, student answer sheets, scores, logs, or API keys. Except for calling the AI service you configure directly, all data is kept only in your browser and local storage.</p>
+      <p>Any data leakage caused by third-party services you configure, browser extensions, your device environment, or others accessing your storage directory is unrelated to this program and its developer.</p>
+      <h3>4. Compliance</h3>
+      <p>Make sure you are authorized to process the answer-sheet data you grade and comply with local laws and regulations, exam rules, and the platform you use. Continuing to use the program means you have read, understood, and agreed to all of the above.</p>
+    </div><footer class="step-footer"><div class="step-actions">${button('Next '+svg('arrow',16),'accept-disclaimer','next')}</div></footer></section></div>`;
   return `<div class="wizard disclaimer-page"><section class="question"><h1>免责声明与使用须知</h1><div class="disclaimer-body">
       <h3>一、AI 阅卷仅供参考，不保证结果准确</h3>
       <p>本程序通过第三方 AI 模型识别答题卡并给出分数，评分结果可能因模型能力、题目类型、图片清晰度、模板适配等原因出现误判、漏判、分数错误或提交异常。AI 阅卷<strong>并不靠谱</strong>，也不具备官方阅卷效力，请务必自行核对成绩，正式成绩以人工阅卷为准。</p>
@@ -915,7 +936,7 @@ function render() {
   const focusAction=focused?.matches('[data-action]') ? {action:focused.dataset.action,kind:focused.dataset.kind,id:focused.dataset.id,mode:focused.dataset.mode,profile:focused.dataset.profile,ocr:focused.dataset.ocr} : null;
   const task = taskNow();
   if(view==='wizard' && step===4 && !(state.modelProfiles || []).length)editingModels.add(currentId);
-  let body = view==='settings'?settingsPage():view === 'disclaimer' ? disclaimerPage() : view === 'new' ? confirmationPage() : view === 'wizard' && task ? wizard(task) : view === 'monitor' && task ? monitor(task) : dashboard();
+  let body = view==='language'?languagePage():view==='settings'?settingsPage():view === 'disclaimer' ? disclaimerPage() : view === 'new' ? confirmationPage() : view === 'wizard' && task ? wizard(task) : view === 'monitor' && task ? monitor(task) : dashboard();
   app.innerHTML = `<main class="shell">${body}${view==='list'?settingsEntry():''}</main>`;
   syncTaskSurface();
   app.dataset.taskId=currentId || '';
@@ -1098,6 +1119,23 @@ async function changeWizardPage(change) {
 }
 async function action(name, node) {
   if(name==='close-task')name='list';
+  if(name==='choose-language'){
+    const language=node.dataset.language==='en'?'en':'zh';
+    await i18n.saveLanguage(language);
+    i18n.localizeAll();
+    await changeWizardPage(()=>{view='list';render();});
+    await refresh(true);
+    void maybeShowFirstRunTour();
+    return;
+  }
+  if(name==='set-language'){
+    const language=node.dataset.language==='en'?'en':'zh';
+    if(language===i18n.getLanguage())return;
+    await i18n.saveLanguage(language);
+    i18n.localizeAll();
+    render();
+    return;
+  }
   const id = node.dataset.id || currentId;
   if(name==='check-updates'){await checkWebsite(true);return;}
   if(name==='dismiss-update'){dismissedUpdate=websiteInfo.release?.version||'';await chrome.storage.local.set({dismissedUpdateVersion:dismissedUpdate});syncWebsiteInfo();return;}
@@ -1762,6 +1800,7 @@ function silenceReview(){
 document.addEventListener('visibilitychange',silenceReview);
 const paint=render;
 render=()=>{paint();silenceReview();};
+i18n.observe(document.documentElement);
 await refresh(true);
 // 打开面板时先问一次当前激活的是哪个任务的阅卷标签页，用来在列表里高亮它。
 void bridge({type:'ACTIVE_TASK_TAB'}).then(result=>{markActiveTabTask(result?.id||null);}).catch(()=>{});

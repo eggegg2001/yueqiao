@@ -120,6 +120,7 @@
       p.detailHost.style.cssText='all:initial;position:fixed;inset:0;margin:auto;width:min(720px,calc(100vw - 32px));height:fit-content;max-height:84dvh;padding:0;border:0;background:transparent;overflow:visible;z-index:2147483647;color-scheme:light';
       p.detailRoot=p.detailHost.attachShadow({mode:'open'});
       p.detailRoot.innerHTML=`<style>${styles}.runtime-detail{display:block;width:100%;max-height:84dvh;overflow:auto}.runtime-detail header{display:flex;align-items:center;justify-content:space-between;z-index:1}.close-detail{margin-left:auto;flex:none}</style><section class="runtime-detail" role="dialog" aria-modal="false" aria-label="详细内容"><header><h2>详细内容</h2><button class="header-button close-detail" type="button" aria-label="关闭详细内容">关闭</button></header><pre></pre></section>`;
+      globalThis.__yueI18n?.observe(p.detailRoot);
       p.detailRoot.querySelector('.close-detail').addEventListener('click',()=>closeDetail(p));
       p.detailHost.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeDetail(p);}});
     }
@@ -137,6 +138,7 @@
     p.root=p.host.attachShadow({mode:'open'});
     p.visible=key!=='debug';p.host.style.display=p.visible?'block':'none';
     p.root.innerHTML=`<style>${styles}${imageStyles}</style><section class="window" role="dialog" aria-modal="false" aria-label="${p.title}"><header tabindex="0" aria-label="点击拖动${p.title}，也可用方向键移动"><span class="grip" aria-hidden="true"></span><div class="heading"><h2>${p.title}</h2><span class="drag-hint">点击拖动 · 右下角缩放</span></div><span class="status"></span><button class="header-button toggle" type="button" aria-label="收起${p.title}" aria-expanded="true">收起</button><button class="header-button close-window" type="button" aria-label="关闭${p.title}">关闭</button></header>${key==='debug'?'<div class="debug-toolbar"><span class="event-count">0 条记录</span><button class="header-button export" type="button">查看完整日志</button></div><pre class="debug-context"></pre><p class="archive-error" role="status" hidden></p>':''}<div class="feed ${key==='debug'?'debug-feed':''}" ${key==='chat'?'role="log" aria-live="polite" aria-relevant="additions text"':'role="region" aria-label="完整技术日志" tabindex="0"'}></div>${key==='debug'?'<div class="debug-live"></div>':''}<button class="follow" type="button" hidden>查看最新</button><button class="resize-handle" type="button" aria-label="调整${p.title}大小" title="拖动调整大小，也可用方向键微调"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M7 19 19 7M13 19 19 13"/></svg></button></section>`;
+    globalThis.__yueI18n?.observe(p.root);
     document.documentElement.append(p.host);try{p.host.setAttribute('popover','manual');if(p.visible)p.host.showPopover();}catch{}
     const header=p.root.querySelector('header');
     header.addEventListener('pointerdown',e=>{

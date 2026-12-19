@@ -1,4 +1,8 @@
 import {registerLocation} from './lib/data-location.js';
+import './lib/i18n.js';
+const i18n=globalThis.__yueI18n;
+await i18n.loadLanguage();
+i18n.observe(document.documentElement);
 const $=s=>document.querySelector(s);
 let busy=false,refreshing=false,messageTimer;
 async function send(type,extra={}){const r=await chrome.runtime.sendMessage({type,...extra});if(!r.ok)throw Error(r.error);return r.data;}

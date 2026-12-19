@@ -13,6 +13,10 @@ import {prepareRestart,startRunSession,runLimitReached,changeTaskTotal} from './
 import {taskEntries,writeTask,readTask,listTasks,registerTask,removeTask,listTaskSummaries,taskIds} from './lib/task-store.js';
 import {playReviewAlert,stopReviewAlert,showReviewBadge,clearReviewBadge,blinkReviewBadge,notifyReview,clearReviewNotification,reviewSoundEnabled} from './lib/review-alert.js';
 import {sealText,openText,sealConfig,openConfig,sealProfiles,openProfiles} from './lib/secret-vault.js';
+import './lib/i18n.js';
+
+const i18n=globalThis.__yueI18n;
+const t=i18n.t;
 
 // The alarm belongs to the extension chrome, not to the panel: the sidebar can be
 // closed or the tab in the background when a paper stops for review.
@@ -38,14 +42,14 @@ async function silenceAlarmOnActiveTab(){
 async function startPauseAlarm(task,title,message,badgeTitle='阅桥：任务需要处理'){
   reviewAlarms.add(task.id);
   if(await taskTabIsActive(task)){silencedReviews.add(task.id);return;}
-  void notifyReview(task.id,title,message);
+  void notifyReview(task.id,t(title),t(message));
   if(silencedReviews.has(task.id))return;
-  void blinkReviewBadge(6,badgeTitle);
+  void blinkReviewBadge(6,t(badgeTitle));
   if(!await reviewSoundEnabled())return;
   await playReviewAlert(task.id);
 }
 async function startReviewAlarm(task,detail){
-  await startPauseAlarm(task,'需要人工复核',`任务「${task.name}」有一份答卷没有填分，打开阅桥核对。`,'阅桥：有答卷等待人工复核');
+  await startPauseAlarm(task,'需要人工复核',t('任务「{name}」有一份答卷没有填分，打开阅桥核对。',{name:task.name}),'阅桥：有答卷等待人工复核');
 }
 async function stopReviewAlarm(id){
   const ids=id?[id]:[...reviewAlarms];
@@ -343,6 +347,7 @@ function publicTask(task) {
 }
 const activeStatuses = ['running', 'testing', 'trial'];
 const ready = (async () => {
+  await i18n.loadLanguage();
   const startupHeartbeat=setInterval(()=>chrome.runtime.getPlatformInfo().catch(()=>{}),20000);
   try{
   await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -464,7 +469,7 @@ async function inject(task,frameId) {
     if (!response?.ok) throw new Error('模拟页面尚未准备好，请等待加载完成');
     return [{ frameId: 0 }];
   }
-  return chrome.scripting.executeScript({ target: { tabId: task.tabId, ...(frameId===undefined?{allFrames:true}:{frameIds:[frameId]}) }, injectImmediately:true, files: ['content.js','execution.js'] });
+  return chrome.scripting.executeScript({ target: { tabId: task.tabId, ...(frameId===undefined?{allFrames:true}:{frameIds:[frameId]}) }, injectImmediately:true, files: ['lib/i18n.js','content.js','execution.js'] });
 }
 async function framePaths(tabId) {
   return chrome.scripting.executeScript({target:{tabId,allFrames:true},func:()=>{

@@ -204,6 +204,7 @@
     markHost.style.cssText='all:initial;position:fixed;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;max-width:none;max-height:none;background:transparent;pointer-events:none;overflow:visible;z-index:2147483646';
     markRoot=markHost.attachShadow({mode:'closed'});
     markRoot.innerHTML=`<style>*{box-sizing:border-box;pointer-events:none}[hidden]{display:none!important}.mark{position:fixed;border:4px solid #dc2626;border-radius:3px;${selectionFill}}.mark-label{position:absolute;left:-4px;top:-34px;font:600 16px/26px "Microsoft YaHei",system-ui,sans-serif;color:white;background:#dc2626;border-radius:3px 3px 0 0;padding:3px 10px;white-space:nowrap}</style>`;
+    globalThis.__yueI18n?.observe(markRoot);
     for(const target of targets){const box=document.createElement('div');box.className='mark';box.dataset.kind=target.kind;box.hidden=true;const label=document.createElement('span');label.className='mark-label';label.textContent=roleNames[target.kind];box.append(label);markRoot.append(box);}
     document.documentElement.append(markHost);
     try{markHost.setAttribute('popover','manual');markHost.showPopover();}catch{markHost.removeAttribute('popover');}
@@ -266,6 +267,7 @@
       .tip{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,.92);color:white;padding:8px 14px;border-radius:999px;font:13px/1.6 "Microsoft YaHei",system-ui,sans-serif;max-width:calc(100vw - 24px);text-align:center}
       @media(prefers-reduced-motion:reduce){.box,.element-label{transition:none}}
     </style><div class="veil"></div><div class="box initial" hidden><i></i><i></i><i></i><i></i></div><div class="element-label" hidden></div><div class="tip"></div>`;
+    globalThis.__yueI18n?.observe(shadow);
     const veil = shadow.querySelector('.veil'), box = shadow.querySelector('.box'), label = shadow.querySelector('.element-label'), tip = shadow.querySelector('.tip');
     const names = { image: '答题图片', score: '分数输入框', submit: '提交按钮', question: '题号' };
     tip.textContent = `点击选择${names[kind]}，Esc / 右键取消`;

@@ -1,5 +1,6 @@
 import { CARDS } from './cards.js';
 import {REFERENCE_EXAMPLE,RUBRIC_EXAMPLES} from '../lib/grading-examples.js';
+globalThis.__yueI18n?.observe(document.documentElement);
 
 const STATE_KEY = 'yue-demo-v1';
 const MAX_SCORE = 6, STEP = .5;

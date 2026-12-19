@@ -192,6 +192,10 @@ dialog .button { margin-block-start: 20px; }
 .disclaimer-page .disclaimer-body h3:first-child { margin-block-start: 0; }
 .disclaimer-page .disclaimer-body p + p { margin-block-start: 8px; }
 .disclaimer-page .disclaimer-body a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+.language-choices { display: flex; gap: 10px; margin-inline-start: auto; }
+.language-choices .button { min-inline-size: 104px; justify-content: center; }
+.language-choices .button.active { background: var(--ink); color: white; border-color: var(--ink); }
+.language-setting { margin-block-end: 16px; }
 .dialog-actions .button { margin-block-start: 0; }
 dialog pre { font: 12px/1.7 Consolas,monospace; direction: ltr; }
 [hidden] { display: none !important; }

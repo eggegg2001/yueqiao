@@ -133,6 +133,7 @@
   "extension/lib/data-location.js",
   "extension/lib/export-json.js",
   "extension/lib/grading-examples.js",
+  "extension/lib/i18n.js",
   "extension/lib/image-wait.js",
   "extension/lib/model-catalog.js",
   "extension/lib/model-profiles.js",

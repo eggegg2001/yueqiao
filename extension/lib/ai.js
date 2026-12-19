@@ -2,6 +2,8 @@ import { DEFAULT_CONFIG, apiUrl, modelListUrls, buildPrompt, buildOcrPrompt, jso
 import { resolveModelConfig, ocrConfig } from './models.js';
 import {abortable} from './async.js';
 import {readJSONResponse} from './read-json.js';
+import './i18n.js';
+const tr=(text,vars)=>globalThis.__yueI18n?globalThis.__yueI18n.t(text,vars):(vars?text.replace(/\{(\w+)\}/g,(m,k)=>k in vars?String(vars[k]):m):text);
 
 async function httpError(response,config,signal,action='模型接口',purpose='chat') {
   const status=response.status;
@@ -24,7 +26,8 @@ async function httpError(response,config,signal,action='模型接口',purpose='c
     : '请检查模型 ID、图片支持与服务状态。';
   const doubao=config.provider==='doubao'&&status!==402?' 豆包请核对火山方舟的 API Key、地域及已开通模型，也可填写控制台提供的 ep- 接入点 ID。':'';
   const safe=value=>String(value).split(config.apiKey||'\u0000').join('***');
-  return Object.assign(new Error(`${action}返回 HTTP ${status}${serviceCode?`（${serviceCode}）`:''}。${hint}${doubao}\n请求地址：${safe(apiUrl(config,purpose))}\n模型：${safe(config.model)}`),{code:'MODEL_HTTP_ERROR',status,serviceCode});
+  const text=tr('{action}返回 HTTP {status}{codeSuffix}。{hint}{doubao}\n请求地址：{url}\n模型：{model}',{action:tr(action),status,codeSuffix:serviceCode?`（${serviceCode}）`:'',hint:tr(hint),doubao:tr(doubao),url:safe(apiUrl(config,purpose)),model:safe(config.model)});
+  return Object.assign(new Error(text),{code:'MODEL_HTTP_ERROR',status,serviceCode});
 }
 
 export async function request(config, image, prompt, signal, options = {}) {
@@ -109,7 +112,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
   if(!(floor>0) || !(final.confidence<floor)) return final;
   const percent=value=>`${Math.round(Number(value)*100)}%`;
   const lowDetail=(value,reason)=>({reason,scores:value.scores,confidence:value.confidence,student_answer:value.student_answer||'',feedback:value.feedback||'',threshold:floor});
-  const lowReason=value=>`模型自报置信度 ${percent(value.confidence)}，低于你设定的 ${percent(floor)}，未填分。`;
+  const lowReason=value=>tr('模型自报置信度 {confidence}，低于你设定的 {threshold}，未填分。',{confidence:percent(value.confidence),threshold:percent(floor)});
   const policy=config.reviewPolicy||'review';
   if(policy==='trust') return final;
   if(policy!=='retry') throw new ManualReviewError(lowReason(final),lowDetail(final,lowReason(final)));
@@ -132,7 +135,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
     const highest=Math.max(...totals),lowest=Math.min(...totals),span=Number(config.maxScore||0)*.5;
     if(highest-lowest>span+1e-8){
       const round2=value=>Number(Number(value).toFixed(2));
-      const reason=`多轮评分分差过大：最高 ${round2(highest)} 分、最低 ${round2(lowest)} 分，超过满分的 50%（${round2(span)} 分），未填分。`;
+      const reason=tr('多轮评分分差过大：最高 {high} 分、最低 {low} 分，超过满分的 50%（{span} 分），未填分。',{high:round2(highest),low:round2(lowest),span:round2(span)});
       throw new ManualReviewError(reason,retryDetail(reason));
     }
   }
@@ -145,7 +148,7 @@ export async function grade(config, image, signal, onRound = () => {}, onRespons
       return [...counts.values()].filter(count=>count===most).length!==1;
     });
     if(tied){
-      const reason=`多轮评分没有唯一众数，已尝试 ${combined.length} 次，未填分。`;
+      const reason=tr('多轮评分没有唯一众数，已尝试 {count} 次，未填分。',{count:combined.length});
       throw new ManualReviewError(reason,retryDetail(reason));
     }
   }
