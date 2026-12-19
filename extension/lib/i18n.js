@@ -191,7 +191,7 @@
     '联系方式': 'Contact',
     '官网': 'Website',
     '隐私政策': 'Privacy Policy',
-    '免责声明': 'Disclaimer',
+    '服务条款': 'Terms of Service',
     '储存位置': 'Storage location',
     '阅卷记录（包括答题卡图片）、运行日志的储存位置。': 'Where grading records (including answer-sheet images) and run logs are stored.',
     '浏览器本地储存': 'Browser local storage',

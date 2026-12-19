@@ -546,7 +546,7 @@ function trashContent(){
 function aboutPage(){
   const version=globalThis.chrome?.runtime?.getManifest?.().version;
   const language=i18n.getLanguage();
-  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><section class="about-language"><h3>语言</h3><div class="language-choices" data-i18n-skip>${button('中文','set-language','secondary'+(language==='zh'?' active':''),`data-language="zh" aria-pressed="${language==='zh'}"`)}${button('English','set-language','secondary'+(language==='en'?' active':''),`data-language="en" aria-pressed="${language==='en'}"`)}</div></section><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="https://hwrite.cn/legal/contact.html" target="_blank" rel="noopener noreferrer">hwrite.cn/legal/contact.html ${svg('external-link',14)}</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>隐私政策</dt><dd><a href="https://hwrite.cn/yq/privacy.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/privacy.html ${svg('external-link',14)}</a></dd></div><div><dt>免责声明</dt><dd><a href="https://hwrite.cn/yq/disclaimer.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/disclaimer.html ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">eggegg2001/yueqiao ${svg('external-link',14)}</a></dd></div></dl></section>`;
+  return `<section class="about-page" aria-label="关于阅桥"><header class="about-heading"><img src="icons/yueqiao.svg" width="48" height="48" alt=""><div><h2>阅桥</h2>${version?`<p class="muted">${esc(version)}</p>`:''}</div></header><section class="about-language"><h3>语言</h3><div class="language-choices" data-i18n-skip>${button('中文','set-language','secondary'+(language==='zh'?' active':''),`data-language="zh" aria-pressed="${language==='zh'}"`)}${button('English','set-language','secondary'+(language==='en'?' active':''),`data-language="en" aria-pressed="${language==='en'}"`)}</div></section><div id="about-website-updates">${websiteUpdateContent()}</div><div id="about-website-announcements">${websiteAnnouncementContent()}</div><dl class="about-info"><div><dt>联系方式</dt><dd><a href="https://hwrite.cn/legal/contact.html" target="_blank" rel="noopener noreferrer">hwrite.cn/legal/contact.html ${svg('external-link',14)}</a></dd></div><div><dt>官网</dt><dd><a href="https://hwrite.cn/yq" target="_blank" rel="noopener noreferrer">hwrite.cn/yq ${svg('external-link',14)}</a></dd></div><div><dt>隐私政策</dt><dd><a href="https://hwrite.cn/yq/privacy.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/privacy.html ${svg('external-link',14)}</a></dd></div><div><dt>服务条款</dt><dd><a href="https://hwrite.cn/yq/disclaimer.html" target="_blank" rel="noopener noreferrer">hwrite.cn/yq/disclaimer.html ${svg('external-link',14)}</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">eggegg2001/yueqiao ${svg('external-link',14)}</a></dd></div></dl></section>`;
 }
 function settingsPage(){
   const label=settingsTabs.find(([id])=>id===settingsTab)[1];
@@ -574,9 +574,9 @@ function platformTargets(task) {
 function languagePage() {
   return `<div class="wizard language-page" data-i18n-skip><section class="question"><h1>选择语言</h1><p class="language-subtitle">Select language</p><div class="step-actions language-choices">${button('中文','choose-language','secondary',`data-language="zh"`)}${button('English','choose-language','secondary',`data-language="en"`)}</div></section></div>`;
 }
-// 新建任务的第一步：先确认免责声明，再进入原有的第一步。
+// 新建任务的第一步：先确认服务条款，再进入原有的第一步。
 function disclaimerPage() {
-  if(i18n.getLanguage()==='en')return `<div class="wizard disclaimer-page"><section class="question"><h1>Disclaimer and Terms of Use</h1><div class="disclaimer-body">
+  if(i18n.getLanguage()==='en')return `<div class="wizard disclaimer-page"><section class="question"><h1>Terms of Service</h1><div class="disclaimer-body">
       <h3>1. AI grading is for reference only and accuracy is not guaranteed</h3>
       <p>This program uses third-party AI models to recognize answer sheets and give scores. Results may contain misjudgments, missed items, wrong scores, or submission errors due to model capability, question type, image quality, template matching, and other factors. AI grading is <strong>not reliable</strong> and has no official grading validity. Always check scores yourself; official scores are those from manual grading.</p>
       <h3>2. You are responsible for grading incidents</h3>
@@ -587,7 +587,7 @@ function disclaimerPage() {
       <h3>4. Compliance</h3>
       <p>Make sure you are authorized to process the answer-sheet data you grade and comply with local laws and regulations, exam rules, and the platform you use. Continuing to use the program means you have read, understood, and agreed to all of the above.</p>
     </div><footer class="step-footer"><div class="step-actions">${button('Next '+svg('arrow',16),'accept-disclaimer','next')}</div></footer></section></div>`;
-  return `<div class="wizard disclaimer-page"><section class="question"><h1>免责声明与使用须知</h1><div class="disclaimer-body">
+  return `<div class="wizard disclaimer-page"><section class="question"><h1>服务条款</h1><div class="disclaimer-body">
       <h3>一、AI 阅卷仅供参考，不保证结果准确</h3>
       <p>本程序通过第三方 AI 模型识别答题卡并给出分数，评分结果可能因模型能力、题目类型、图片清晰度、模板适配等原因出现误判、漏判、分数错误或提交异常。AI 阅卷<strong>并不靠谱</strong>，也不具备官方阅卷效力，请务必自行核对成绩，正式成绩以人工阅卷为准。</p>
       <h3>二、阅卷事故责任自负</h3>
