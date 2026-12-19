@@ -192,10 +192,16 @@ dialog .button { margin-block-start: 20px; }
 .disclaimer-page .disclaimer-body h3:first-child { margin-block-start: 0; }
 .disclaimer-page .disclaimer-body p + p { margin-block-start: 8px; }
 .disclaimer-page .disclaimer-body a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
-.language-choices { display: flex; gap: 10px; margin-inline-start: auto; }
-.language-choices .button { min-inline-size: 104px; justify-content: center; }
-.language-choices .button.active { background: var(--ink); color: white; border-color: var(--ink); }
-.language-setting { margin-block-end: 16px; }
+.about-language { margin-block-end: 24px; padding: 20px; background: var(--surface); border-radius: 12px; }
+.about-language > h3 { font-size: 16px; }
+.language-choices { display: flex; flex-wrap: wrap; gap: 10px; margin-block-start: 12px; }
+.language-choices .button { min-inline-size: 104px; justify-content: center; background: var(--paper); border-color: var(--line); }
+.language-choices .button:hover:not(:disabled) { background: var(--soft); border-color: var(--line); }
+.language-choices .button.active { background: var(--ink); color: var(--on-accent); border-color: var(--ink); }
+.language-page { display: grid; place-content: center; min-block-size: calc(100dvh - 60px); text-align: center; }
+.language-page .language-subtitle { margin-block-start: 4px; color: var(--muted); font-size: 14px; }
+.language-page .language-choices { justify-content: center; margin-block-start: 24px; }
+.language-page .language-choices .button { min-inline-size: 140px; }
 .dialog-actions .button { margin-block-start: 0; }
 dialog pre { font: 12px/1.7 Consolas,monospace; direction: ltr; }
 [hidden] { display: none !important; }
