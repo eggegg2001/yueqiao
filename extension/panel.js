@@ -577,26 +577,52 @@ function languagePage() {
 // 新建任务的第一步：先确认服务条款，再进入原有的第一步。
 function disclaimerPage() {
   if(i18n.getLanguage()==='en')return `<div class="wizard disclaimer-page"><section class="question"><h1>Terms of Service</h1><div class="disclaimer-body">
-      <h3>1. AI grading is for reference only and accuracy is not guaranteed</h3>
+      <div class="terms-warning" role="note"><strong>AI grading cannot replace humans. This program is for learning, testing and advancing AI grading only. <span class="terms-ban">Do not use it for formal exams!</span></strong></div>
+      <h3>1. Scope of Use and Prohibited Uses</h3>
+      <p>This program is intended only for learning, testing, research and technical exchange, to help explore and improve AI grading technology. <strong>It must not be used</strong> in any of the following situations:</p>
+      <ul>
+        <li>Any formal examination, including but not limited to the Zhongkao, Gaokao, postgraduate entrance examinations, civil service and public institution recruitment examinations, academic proficiency tests, qualification examinations, competitions and other examinations organized by national, local or industry authorities;</li>
+        <li>Midterm, final, monthly, unit or in-class tests and other assessments organized by schools that count toward formal grades, credits or evaluations;</li>
+        <li>Make-up examinations, deferred examinations, retakes, graduation thesis or project review, degree conferral and other matters related to academic recognition;</li>
+        <li>Admissions, class placement, scholarships and awards, recommendations, student-status recognition, teacher evaluation and other high-stakes settings that require true and accurate scores;</li>
+        <li>Entering, publishing, submitting or otherwise using AI-generated scores as formal grades without item-by-item human review, or using them for any automated decision-making;</li>
+        <li>Presenting AI scores as human grading results, or making false claims or misleading others in the name of this program;</li>
+        <li>Any form of cheating, impersonation, forging or tampering with scores, identity fraud, or infringement of others' privacy, personal information or other lawful rights;</li>
+        <li>Any use that violates the laws and regulations of your region, examination discipline, school rules or the rules of the grading platform you use.</li>
+      </ul>
+      <h3>2. AI Results Are for Reference Only</h3>
       <p>This program uses third-party AI models to recognize answer sheets and give scores. Results may contain misjudgments, missed items, wrong scores, or submission errors due to model capability, question type, image quality, template matching, and other factors. AI grading is <strong>not reliable</strong> and has no official grading validity. Always check scores yourself; official scores are those from manual grading.</p>
-      <h3>2. You are responsible for grading incidents</h3>
-      <p>Any grading errors, score mistakes, submission errors or delays, missed or repeated grading, platform account or exam-related actions, and any other direct or indirect losses caused by using this program are borne by the user. The developer does not participate in or interfere with the grading process and assumes no liability.</p>
-      <h3>3. Open source and data safety</h3>
+      <h3>3. You Are Responsible for Grading Incidents</h3>
+      <p>Any grading errors, score mistakes, submission errors or delays, missed or repeated grading, platform account or exam-related actions, and any other direct or indirect losses caused by using this program are borne by the user. The developer does not participate in or interfere with the grading process and assumes no liability. If you use this program for a formal exam or any other prohibited use, you bear all consequences yourself.</p>
+      <h3>4. Open Source and Data Safety</h3>
       <p>This program is open source and the code is publicly reviewable (<a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">github.com/eggegg2001/yueqiao</a>). The program runs no server and does not collect or upload your questions, reference answers, student answer sheets, scores, logs, or API keys. Except for calling the AI service you configure directly, all data is kept only in your browser and local storage.</p>
       <p>Any data leakage caused by third-party services you configure, browser extensions, your device environment, or others accessing your storage directory is unrelated to this program and its developer.</p>
-      <h3>4. Compliance</h3>
-      <p>Make sure you are authorized to process the answer-sheet data you grade and comply with local laws and regulations, exam rules, and the platform you use. Continuing to use the program means you have read, understood, and agreed to all of the above.</p>
+      <h3>5. Compliance</h3>
+      <p>Make sure you are authorized to process the answer-sheet data you grade and comply with local laws and regulations, exam rules, school rules, and the platform you use. Continuing to use the program means you have read, understood, and agreed to all of the above.</p>
     </div><footer class="step-footer"><div class="step-actions">${button('Next '+svg('arrow',16),'accept-disclaimer','next')}</div></footer></section></div>`;
   return `<div class="wizard disclaimer-page"><section class="question"><h1>服务条款</h1><div class="disclaimer-body">
-      <h3>一、AI 阅卷仅供参考，不保证结果准确</h3>
+      <div class="terms-warning" role="note"><strong>AI 阅卷无法取代人类，本程序仅供学习测试、推进 AI 阅卷发展。<span class="terms-ban">请勿用于正式考试！</span></strong></div>
+      <h3>一、使用范围与禁止用途</h3>
+      <p>本程序仅供学习、测试、研究与技术交流，用于探索和改进 AI 阅卷技术。<strong>严禁</strong>将本程序用于以下任何场景：</p>
+      <ul>
+        <li>任何正式考试，包括但不限于中考、高考、研究生招生考试、公务员及事业单位招录考试、学业水平考试、资格考试、竞赛考试等由国家、地方或行业统一组织的考试；</li>
+        <li>学校组织的期中、期末、月考、单元测验、随堂测验等计入正式成绩、学分或评价的考试与考核；</li>
+        <li>补考、缓考、重修、毕业设计（论文）评审、学位授予等与学业认定相关的环节；</li>
+        <li>招生录取、分班编班、评奖评优、推优保送、学籍认定、教师考核等需要真实、准确成绩的高风险场合；</li>
+        <li>未经人工逐份复核，直接将 AI 给出的分数作为正式成绩录入、发布、提交，或将其用于任何自动化决策；</li>
+        <li>将 AI 评分结果冒充人工阅卷结果，或以本程序名义虚假宣传、误导他人；</li>
+        <li>任何形式的作弊、替考、伪造或篡改成绩、冒用他人身份，以及侵犯他人隐私、个人信息或其他合法权益的用途；</li>
+        <li>违反所在地区法律法规、考试纪律、学校规定或所用阅卷平台规定的任何用途。</li>
+      </ul>
+      <h3>二、AI 结果仅供参考</h3>
       <p>本程序通过第三方 AI 模型识别答题卡并给出分数，评分结果可能因模型能力、题目类型、图片清晰度、模板适配等原因出现误判、漏判、分数错误或提交异常。AI 阅卷<strong>并不靠谱</strong>，也不具备官方阅卷效力，请务必自行核对成绩，正式成绩以人工阅卷为准。</p>
-      <h3>二、阅卷事故责任自负</h3>
-      <p>因使用本程序产生的任何阅卷错误、成绩差错、提交错误或延误、漏阅重阅、平台账号或考试相关处置，以及其他直接或间接损失，均由使用者自行承担；开发者不参与、不干预阅卷过程，不承担任何责任。</p>
-      <h3>三、开源与数据安全</h3>
+      <h3>三、阅卷事故责任自负</h3>
+      <p>因使用本程序产生的任何阅卷错误、成绩差错、提交错误或延误、漏阅重阅、平台账号或考试相关处置，以及其他直接或间接损失，均由使用者自行承担；开发者不参与、不干预阅卷过程，不承担任何责任。将本程序用于正式考试或其他禁止用途的，一切后果由使用者自行承担。</p>
+      <h3>四、开源与数据安全</h3>
       <p>本程序已开源，代码公开可审查（<a href="https://github.com/eggegg2001/yueqiao" target="_blank" rel="noopener noreferrer">github.com/eggegg2001/yueqiao</a>）。本程序不设服务器，不收集、不上传你的题目、参考答案、学生答卷、成绩、日志或 API Key 等任何敏感数据；除按你的配置直接调用你选择的 AI 接口外，所有数据仅保存在本机浏览器和本地存储中。</p>
       <p>如因你自行配置的第三方服务、浏览器扩展、设备环境、存储目录被他人访问等原因产生数据泄露，与本程序及开发者无关。</p>
-      <h3>四、使用合规</h3>
-      <p>请确保你有权处理所阅卷的答题卡数据，并遵守所在地区法律法规、考试纪律及所用平台的规定。继续使用即表示你已阅读、理解并同意以上全部内容。</p>
+      <h3>五、使用合规</h3>
+      <p>请确保你有权处理所阅卷的答题卡数据，并遵守所在地区法律法规、考试纪律、学校规定及所用平台的规定。继续使用即表示你已阅读、理解并同意以上全部内容。</p>
     </div><footer class="step-footer"><div class="step-actions">${button('下一步 '+svg('arrow',16),'accept-disclaimer','next')}</div></footer></section></div>`;
 }
 function confirmationPage() {

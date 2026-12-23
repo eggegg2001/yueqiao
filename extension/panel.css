@@ -192,6 +192,11 @@ dialog .button { margin-block-start: 20px; }
 .disclaimer-page .disclaimer-body h3:first-child { margin-block-start: 0; }
 .disclaimer-page .disclaimer-body p + p { margin-block-start: 8px; }
 .disclaimer-page .disclaimer-body a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+.disclaimer-page .terms-warning { margin: 0 0 14px; padding: 12px 14px; border: 2px solid #dc2626; border-inline-start-width: 6px; border-radius: 8px; background: #fff1f0; color: #7a1210; font-size: 14px; line-height: 1.6; }
+.disclaimer-page .terms-warning strong { font-weight: 700; }
+.disclaimer-page .terms-ban { color: #dc2626; font-weight: 800; }
+.disclaimer-page .disclaimer-body ul { margin: 6px 0 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.disclaimer-page .disclaimer-body li { list-style: disc; }
 .about-language { margin-block-end: 24px; padding: 20px; background: var(--surface); border-radius: 12px; }
 .about-language > h3 { font-size: 16px; }
 .language-choices { display: flex; flex-wrap: wrap; gap: 10px; margin-block-start: 12px; }
