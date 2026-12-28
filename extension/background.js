@@ -503,11 +503,11 @@ async function copyTask(source) {
       };
       config.imageTarget=remap(config.imageTarget);config.scoreTargets=config.scoreTargets.map(remap).filter(Boolean);config.submitTarget=remap(config.submitTarget);
     }
-    const tasks=await allTasks(),base=source.name.slice(0,68)+' 副本';let name=base;
-    for(let n=2;tasks.some(t=>t.name.trim().toLocaleLowerCase()===name.toLocaleLowerCase());n++)name=`${base} ${n}`;
+    const tasks=await allTasks(),base=source.name.slice(0,68)+' 副本';
+    let name=uniqueTaskName(base,tasks);
     const id=crypto.randomUUID(),now=Date.now();
     // Copy settings only: a new tab never inherits pending submissions or proofs of a trial on the original tab.
-    const task={id,tabId:tab.id,origin:new URL(url).origin,tabTitle:isDemo(url)?'模拟阅卷':tabPageName(fresh.title,url),url,name,nameCustom:true,createdAt:now,updatedAt:now,status:'draft',phase:'',wizardStep:needsBinding?1:Math.min(Number(source.wizardStep)||0,5),wizardVersion:5,config,submitted:0,history:[],historyCount:0,historyVersion:1,gradingTraceCount:0,logs:[],trial:null,keyTest:clone(source.keyTest),pendingPick:null,error:'',aiVersion:1,validationVersion:2};
+    const task={id,tabId:tab.id,origin:new URL(url).origin,tabTitle:isDemo(url)?'模拟阅卷':tabPageName(fresh.title,url),url,name,copy:true,createdAt:now,updatedAt:now,status:'draft',phase:'',wizardStep:needsBinding?1:Math.min(Number(source.wizardStep)||0,5),wizardVersion:5,config,submitted:0,history:[],historyCount:0,historyVersion:1,gradingTraceCount:0,logs:[],trial:null,keyTest:clone(source.keyTest),pendingPick:null,error:'',aiVersion:1,validationVersion:2};
     await chrome.tabs.update(tab.id,{active:true});
     await registerTask(task);
     // The duplicated tab became active before the task was registered, so the
@@ -850,14 +850,23 @@ function questionChanged(before,after){
   const detail=from&&to?`（「${from}」→「${to}」）`:from?`（「${from}」→无法读取）`:to?`（无法读取 →「${to}」）`:'（无法读取题号）';
   return Object.assign(new Error(`检测到题号已变化${detail}，已暂停，避免把这份答卷填到另一道题。请回到原题号再继续。`),{code:'QUESTION_CHANGED'});
 }
+function uniqueTaskName(base,tasks,id){
+  const taken=new Set(tasks.filter(t=>t.id!==id).map(t=>t.name.trim().toLocaleLowerCase()));
+  let name=base;
+  for(let n=2;taken.has(name.trim().toLocaleLowerCase());n++)name=`${base} ${n}`;
+  return name;
+}
 // 选择题号后，任务名称默认用题号里的文字；用户自己改过名称就不再覆盖。
+// 副本沿用「题号 副本」的命名，题号变化时名称也跟着变。
 async function renameToQuestion(taskId,text){
   const value=String(text??'').replace(/\s+/g,' ').trim().slice(0,80);
   if(!value)return;
   const task=await getTask(taskId,{runtime:false});
-  if(task.nameCustom||task.name===value)return;
+  if(task.nameCustom)return;
   const tasks=await allTasks();
-  let name;try{name=validateTaskName(value,tasks,taskId);}catch{name=defaultTaskName(tasks);}
+  const target=task.copy?uniqueTaskName(value.slice(0,68)+' 副本',tasks,taskId):value;
+  if(task.name===target)return;
+  let name;try{name=validateTaskName(target,tasks,taskId);}catch{name=defaultTaskName(tasks);}
   if(name!==task.name)await patch(taskId,{name});
 }
 async function armQuestionWatch(task){

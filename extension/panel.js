@@ -696,7 +696,7 @@ function runtimeFields(c) {
   return `<section class="group-card"><h2 class="grading-title">本次阅卷份数</h2>${countField(c)}</section>`;
 }
 function maxScoreField(c) {
-  return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></div>`;
+  return `<section class="score-setting field"><label class="grading-title" for="field-maxScore">满分</label><span class="number-control"><span class="number-input-wrap"><input data-field="maxScore" id="field-maxScore" type="number" inputmode="decimal" value="${esc(c.maxScore)}" min="0.01" step="any" required aria-label="满分"><span class="number-unit" aria-hidden="true">分</span></span><span class="number-steppers"><button type="button" data-action="score-step" data-direction="1" aria-label="增加满分">+</button><button type="button" data-action="score-step" data-direction="-1" aria-label="减少满分">−</button></span></span></section>`;
 }
 function scoringSummary(c){
   const floor=Number(c.reviewBelow||0),policy=reviewPolicyOf(c);
@@ -1244,7 +1244,16 @@ async function action(name, node) {
   if(name==='copy-task'){
     if(id===currentId&&Object.keys(edits).length)await save();
     node.disabled=true;
-    try{const copy=await bridge({type:'COPY_TASK',id});if(copy?.id)markActiveTabTask(copy.id);await refresh(true);toast('已复制任务和标签页');}
+    try{
+      const copy=await bridge({type:'COPY_TASK',id});
+      if(copy?.id){
+        quickEdit=null;sheet=null;taskNameDraft=null;currentId=copy.id;edits={};fieldErrors.clear();
+        const task=await loadTaskForOpening(copy.id),wizardStep=openingWizardStep(task);
+        step=wizardStep??savedWizardStep(task);view=wizardStep===null?'monitor':'wizard';
+        render();await bridge({type:'FOCUS_TAB',id:copy.id});markActiveTabTask(copy.id);await refresh(true);
+      }else await refresh(true);
+      toast('已复制任务和标签页');
+    }
     finally{node.disabled=false;}return;
   }
   if(name==='edit-total'){
