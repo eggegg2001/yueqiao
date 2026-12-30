@@ -75,7 +75,7 @@ let modelEditor=null;
 let settingsReturn=null;
 let settingsTab='models';
 let storageSettings=null, reviewSound=true;
-let websiteInfo={},websiteChecking=false,dismissedUpdate='';
+let websiteInfo={},websiteChecking=false,dismissedUpdate='',dismissedAnnouncements=[],announcementOutTimer=0;
 function updateDot(){return `<span class="update-dot" aria-hidden="true"${websiteInfo.hasUpdate?'':' hidden'}></span>`;}
 function websiteDate(value){const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString():'';}
 function websiteUpdateContent(){
@@ -85,7 +85,7 @@ function websiteUpdateContent(){
 }
 function websiteAnnouncementContent(){
   const items=websiteInfo.announcements||[];
-  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${items.length?' 以下为上次获取的公告。':''}</p>`:''}${items.length?items.map(item=>`<article class="website-announcement"><div class="announcement-heading"><h4>${esc(item.title)}</h4>${item.publishedAt?`<time datetime="${esc(item.publishedAt)}">${esc(websiteDate(item.publishedAt))}</time>`:''}</div><p>${esc(item.body)}</p>${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">查看详情 ${svg('external-link',14)}</a>`:''}</article>`).join(''):websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
+  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${items.length?' 以下为上次获取的公告。':''}</p>`:''}${items.length?items.map(item=>`<article class="website-announcement"><div class="announcement-heading"><h4>${esc(item.title)}</h4>${item.publishedAt?`<time datetime="${esc(item.publishedAt)}">${esc(websiteDate(item.publishedAt))}</time>`:''}</div><p>${esc(item.body)}</p>${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')} ${svg('external-link',14)}</a>`:''}</article>`).join(''):websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
 }
 function syncWebsiteInfo(){
   const notice=document.querySelector('#website-update-notice');
@@ -99,6 +99,35 @@ function syncWebsiteInfo(){
   document.querySelectorAll('.update-dot').forEach(dot=>{dot.hidden=!websiteInfo.hasUpdate;});
   document.querySelectorAll('[data-action="settings-entry"]').forEach(node=>{node.setAttribute('aria-label',websiteInfo.hasUpdate?'设置，有新版本':'设置');node.title=websiteInfo.hasUpdate?'设置 · 有新版本':'设置';});
   document.querySelector('#settings-tab-about')?.setAttribute('aria-label',websiteInfo.hasUpdate?'关于，有新版本':'关于');
+  syncAnnouncementBar();
+}
+// 顶部公告条：最新一条未关闭的公告，从顶部滑下，黄底白字，文字横向滚动，右侧按钮与关闭。
+function currentAnnouncement(){
+  const items=websiteInfo.announcements||[];
+  return items.find(item=>item&&item.id&&!dismissedAnnouncements.includes(item.id))||null;
+}
+function hideAnnouncementBar(immediate=false){
+  const bar=document.querySelector('#announcement-bar');
+  if(!bar||bar.hidden)return;
+  clearTimeout(announcementOutTimer);
+  bar.classList.remove('announcement-in','announcement-out');bar.classList.add('announcement-out');
+  const finish=()=>{bar.hidden=true;bar.dataset.id='';bar.classList.remove('announcement-out');};
+  if(immediate||reducedMotion())finish();else announcementOutTimer=setTimeout(finish,260);
+}
+function syncAnnouncementBar(){
+  const bar=document.querySelector('#announcement-bar');
+  if(!bar)return;
+  const item=currentAnnouncement();
+  if(!item){hideAnnouncementBar();return;}
+  if(bar.dataset.id===item.id&&!bar.hidden)return;
+  clearTimeout(announcementOutTimer);
+  const title=esc(item.title),body=esc(String(item.body||'').replace(/\s+/g,' '));
+  const length=String(item.title||'').length+String(item.body||'').length;
+  const duration=Math.max(8,Math.min(40,Math.ceil(length/6)));
+  bar.dataset.id=item.id;
+  bar.innerHTML=`<div class="announcement-bar-row"><div class="announcement-bar-track"><span style="animation-duration:${duration}s"><span class="announcement-bar-text"><strong>${title}</strong>${body?`：${body}`:''}</span></span></div>${item.url?`<a class="announcement-bar-open" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')}</a>`:''}<button type="button" class="announcement-bar-close" data-action="dismiss-announcement" aria-label="关闭公告">${svg('close',16)}</button></div>`;
+  bar.hidden=false;
+  requestAnimationFrame(()=>{if(bar.dataset.id===item.id&&!bar.hidden){bar.classList.remove('announcement-out');bar.classList.add('announcement-in');}});
 }
 async function checkWebsite(force=false){
   if(websiteChecking)return;
@@ -109,8 +138,8 @@ async function checkWebsite(force=false){
 }
 async function initWebsiteInfo(){
   try{
-    const [cached,dismissed]=await Promise.all([bridge({type:'WEBSITE_STATUS'}),chrome.storage.local.get('dismissedUpdateVersion')]);
-    websiteInfo=cached;dismissedUpdate=dismissed.dismissedUpdateVersion||'';syncWebsiteInfo();
+    const [cached,dismissed]=await Promise.all([bridge({type:'WEBSITE_STATUS'}),chrome.storage.local.get(['dismissedUpdateVersion','dismissedAnnouncements'])]);
+    websiteInfo=cached;dismissedUpdate=dismissed.dismissedUpdateVersion||'';dismissedAnnouncements=Array.isArray(dismissed.dismissedAnnouncements)?dismissed.dismissedAnnouncements:[];syncWebsiteInfo();
   }catch{}
   await checkWebsite();
 }
@@ -187,6 +216,12 @@ function confirmEmptyTrash(count){
   document.querySelector('#empty-trash-description').textContent=`将永久删除回收站中的 ${count} 个任务。这些任务在本地储存的阅卷记录、答题卡图片、AI 对话和运行日志也将一并清除，无法恢复。`;
   dialog.returnValue='';
   return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='empty'),{once:true});dialog.showModal();document.querySelector('#empty-trash-cancel').focus();});
+}
+function confirmDeleteAll(count){
+  const dialog=document.querySelector('#delete-all-dialog');
+  document.querySelector('#delete-all-description').textContent=`将删除 ${count} 个任务，阅卷记录移入回收站。正在运行的任务会保留。`;
+  dialog.returnValue='';
+  return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='delete'),{once:true});dialog.showModal();document.querySelector('#delete-all-cancel').focus();});
 }
 function confirmFinish(task) {
   const dialog=document.querySelector('#finish-dialog');
@@ -533,7 +568,9 @@ function settingsEntry(){
   return `<div class="app-settings-entry">${button(svg('settings',20)+updateDot(),'settings-entry','secondary',`title="${websiteInfo.hasUpdate?'设置 · 有新版本':'设置'}" aria-label="${websiteInfo.hasUpdate?'设置，有新版本':'设置'}"`)}</div>`;
 }
 function dashboard() {
-  return `<div class="section-row"><h1>任务列表</h1>${button(`${svg('plus')} 新建任务`, 'new')}</div><div class="task-list">${state.tasks.length ? visibleTasks().map(taskCard).join('') : '<div class="empty">暂无任务</div>'}</div><div class="task-pagination">${taskPagination()}</div>`;
+  const deletable=state.tasks.filter(task=>!running(task));
+  const bulk=deletable.length>3?button(svg('trash-2',16)+'删除所有可删除的任务','delete-all','danger'):'';
+  return `<div class="section-row"><h1>任务列表</h1><div class="section-actions">${bulk}${button(`${svg('plus')} 新建任务`, 'new')}</div></div><div class="task-list">${state.tasks.length ? visibleTasks().map(taskCard).join('') : '<div class="empty">暂无任务</div>'}</div><div class="task-pagination">${taskPagination()}</div>`;
 }
 function settingsModels(){
   const profiles=state.modelProfiles || [];
@@ -1165,6 +1202,13 @@ async function action(name, node) {
   const id = node.dataset.id || currentId;
   if(name==='check-updates'){await checkWebsite(true);return;}
   if(name==='dismiss-update'){dismissedUpdate=websiteInfo.release?.version||'';await chrome.storage.local.set({dismissedUpdateVersion:dismissedUpdate});syncWebsiteInfo();return;}
+  if(name==='dismiss-announcement'){
+    const id=currentAnnouncement()?.id;
+    if(id&&!dismissedAnnouncements.includes(id)){dismissedAnnouncements=[...dismissedAnnouncements,id].slice(-100);try{await chrome.storage.local.set({dismissedAnnouncements});}catch{}}
+    hideAnnouncementBar();
+    setTimeout(()=>{if(!busy)syncAnnouncementBar();},300);
+    return;
+  }
   if(name==='view-update'){
     settingsReturn={view:'list',step:0,currentId:null,scroll:window.scrollY};settingsTab='about';currentId=null;edits={};
     await changeWizardPage(()=>{view='settings';render();});return;
@@ -1506,6 +1550,19 @@ async function action(name, node) {
     } finally {
       deletingId = null; render();
     }
+  }
+  if (name === 'delete-all') {
+    const targets=state.tasks.filter(task=>!running(task));
+    if(targets.length<=3)return;
+    if(!await confirmDeleteAll(targets.length))return;
+    let removed=0,failed=0;
+    for(const task of targets){
+      try{await bridge({type:'DELETE',id:task.id});removed++;}
+      catch{failed++;}
+    }
+    await refresh(true);
+    toast(failed?`已删除 ${removed} 个任务，${failed} 个删除失败`:`已删除 ${removed} 个任务`);
+    return;
   }
 }
 document.addEventListener('toggle',event=>{

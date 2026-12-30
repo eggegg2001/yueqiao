@@ -54,8 +54,9 @@ button,summary { -webkit-tap-highlight-color: transparent; }
 .button.icon { padding: 6px; min-block-size: 32px; background: transparent; color: var(--muted); }
 .back-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; margin: 0 0 24px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .back-link:hover { color: var(--ink); }
-.section-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block: 4px 20px; }
-.section-row span { font-size: 12px; color: var(--muted); }
+.section-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-block: 4px 20px; }
+.section-row h1 { min-inline-size: 0; }
+.section-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; margin-inline-start:auto; }
 .task-list { display:grid; gap:12px; }
 .task-card { padding:20px; border:0; border-radius:10px; background:var(--card-surface); }
 
@@ -577,6 +578,27 @@ body:has(#task-sheet[open]) .app-settings-entry { visibility:hidden; pointer-eve
 body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-events:none; }
 .website-update-notice > div { display:flex; align-items:center; gap:6px; }
 .website-update-notice .button { padding:6px 8px; min-block-size:30px; font-size:12px; }
+/* 公告条：在页面顶部向下展开的长条，黄底白字，文字横向滚动，右侧按钮与关闭。 */
+.announcement-bar { position:relative; z-index:30; inline-size:min(720px, calc(100vw - 24px)); margin:0 auto; border:0; border-radius:0 0 10px 10px; background:#e6a700; color:#fff; font-size:12px; overflow:hidden; max-block-size:0; opacity:0; transition:max-block-size 260ms cubic-bezier(.23,1,.32,1), opacity 200ms ease; }
+.announcement-bar[hidden] { display:none; }
+.announcement-bar.announcement-in { max-block-size:120px; opacity:1; }
+.announcement-bar.announcement-out { max-block-size:0; opacity:0; }
+.announcement-bar-row { display:flex; align-items:center; gap:8px; padding:8px 10px 8px 14px; }
+.announcement-bar-track { flex:1; min-inline-size:0; overflow:hidden; white-space:nowrap; }
+.announcement-bar-track > span { display:inline-block; padding-inline-start:100%; animation:announcement-scroll 22s linear infinite; }
+.announcement-bar-track > span:hover,
+.announcement-bar-track > span:focus-within { animation-play-state:paused; }
+@keyframes announcement-scroll { from { transform:translateX(0); } to { transform:translateX(-100%); } }
+.announcement-bar-text { font-weight:500; }
+.announcement-bar-text strong { font-weight:700; }
+.announcement-bar button.announcement-bar-open,
+.announcement-bar a.announcement-bar-open { flex:none; display:inline-flex; align-items:center; min-block-size:28px; padding:4px 10px; border:0; border-radius:6px; background:#ffffff; color:#8a5a00; font-size:12px; font-weight:600; text-decoration:none; }
+.announcement-bar button.announcement-bar-open:hover,
+.announcement-bar a.announcement-bar-open:hover { background:#fff6e0; }
+.announcement-bar button.announcement-bar-close { flex:none; inline-size:28px; min-block-size:28px; padding:5px; border:0; border-radius:50%; background:transparent; color:#fff; }
+.announcement-bar button.announcement-bar-close:hover { background:#ffffff2e; }
+.announcement-bar button.announcement-bar-close .ui-icon { filter:invert(1); }
+@media(prefers-reduced-motion:reduce) { .announcement-bar { transition:none; } .announcement-bar-track > span { animation:none; padding-inline-start:0; } }
 .about-updates,.about-announcements { margin-block-end:24px; padding:20px; background:var(--surface); border-radius:12px; }
 .about-updates h3,.about-announcements > h3 { font-size:16px; }
 .about-updates .section-row { margin:0; gap:12px; }

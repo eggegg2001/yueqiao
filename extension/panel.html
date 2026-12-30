@@ -9,6 +9,7 @@
 </head>
 <body>
   <section id="website-update-notice" class="website-update-notice" aria-label="版本更新" hidden></section>
+  <div id="announcement-bar" class="announcement-bar" role="status" aria-live="polite" hidden></div>
   <div id="main-page"><div id="app"></div><div id="task-home" hidden inert aria-hidden="true"></div></div>
   <dialog id="task-sheet" class="bottom-sheet task-sheet" aria-label="阅卷任务"><header class="task-sheet-bar"><span class="task-sheet-handle" aria-hidden="true"></span><button type="button" class="button secondary icon-button" data-action="close-task" aria-label="关闭任务面板"><img class="ui-icon" src="icons/ui/x.svg" width="18" height="18" alt=""></button></header><div id="task-sheet-content"></div></dialog>
   <div id="task-action-menu" class="task-action-menu" popover="auto" role="menu" aria-label="任务操作"></div>
@@ -48,6 +49,7 @@
     </form>
   </dialog>
   <dialog id="empty-trash-dialog" class="delete-dialog empty-trash-dialog" role="alertdialog" aria-modal="true" aria-labelledby="empty-trash-title" aria-describedby="empty-trash-description"><form method="dialog"><h2 id="empty-trash-title">清空回收站？</h2><p id="empty-trash-description"></p><div class="dialog-actions"><button class="button secondary" id="empty-trash-cancel" value="cancel" autofocus>取消</button><button class="button destructive" id="empty-trash-confirm" value="empty">清空回收站</button></div></form></dialog>
+  <dialog id="delete-all-dialog" class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-all-title" aria-describedby="delete-all-description"><form method="dialog"><h2 id="delete-all-title">删除所有可删除的任务？</h2><p id="delete-all-description"></p><div class="dialog-actions"><button class="button secondary" id="delete-all-cancel" value="cancel" autofocus>取消</button><button class="button destructive" id="delete-all-confirm" value="delete">全部删除</button></div></form></dialog>
   <dialog id="model-delete-dialog" class="delete-dialog model-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="model-delete-title" aria-describedby="model-delete-name model-delete-description">
     <form method="dialog">
       <h2 id="model-delete-title">删除此模型配置？</h2>

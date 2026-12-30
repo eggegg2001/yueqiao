@@ -35,7 +35,7 @@ function parseAnnouncements(value,now=Date.now()){
     const publishedAt=text(item.publishedAt,40),expiresAt=text(item.expiresAt,40);
     if((publishedAt&&!Number.isFinite(Date.parse(publishedAt)))||(expiresAt&&!Number.isFinite(Date.parse(expiresAt))))throw Error('公告时间无效');
     if(item.url&&!siteLink(item.url))throw Error('公告链接无效');
-    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),publishedAt,expiresAt,url:siteLink(item.url)};
+    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),publishedAt,expiresAt,url:siteLink(item.url),buttonText:text(item.buttonText,40)};
   }).filter(item=>(!item.publishedAt||Date.parse(item.publishedAt)<=now)&&(!item.expiresAt||Date.parse(item.expiresAt)>now))
     .sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,20);
 }

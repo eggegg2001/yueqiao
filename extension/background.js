@@ -1069,11 +1069,11 @@ function validDescriptor(target) {
 async function syncMarks(task) {
   const owner=await marksOwner(task.tabId);if(owner && ['running','trial'].includes(owner.status))task=owner;
   const frames=await inject(task);
-  const targets=[task.config.imageTarget,task.config.scoreTargets[0],task.config.submitTarget].filter(Boolean);
+  const targets=[task.config.imageTarget,task.config.scoreTargets[0],task.config.submitTarget,task.config.questionTarget].filter(Boolean);
   await Promise.allSettled(frames.map(f=>chrome.tabs.sendMessage(task.tabId,{type:'SET_MARKS',targets:targets.filter(t=>t.frameId===f.frameId)},{frameId:f.frameId})));
 }
 async function marksOwner(tabId) {
-  return (await allTasks()).filter(t=>t.tabId===tabId && [t.config.imageTarget,t.config.scoreTargets?.[0],t.config.submitTarget].some(Boolean)).sort((a,b)=>Number(['running','trial'].includes(b.status))-Number(['running','trial'].includes(a.status)) || b.updatedAt-a.updatedAt)[0];
+  return (await allTasks()).filter(t=>t.tabId===tabId && [t.config.imageTarget,t.config.scoreTargets?.[0],t.config.submitTarget,t.config.questionTarget].some(Boolean)).sort((a,b)=>Number(['running','trial'].includes(b.status))-Number(['running','trial'].includes(a.status)) || b.updatedAt-a.updatedAt)[0];
 }
 async function clearMarks(task) {
   const frames=await inject(task).catch(()=>[]);
