@@ -26,6 +26,15 @@ function parseRelease(value){
   if(!downloadUrl)throw Error('下载地址无效');
   return {version:value.version,downloadUrl,publishedAt:text(value.publishedAt,40),notes:text(value.notes,6000)};
 }
+function announcementLink(value){
+  if(typeof value!=='string'||!value.trim()||value.length>2048)return '';
+  try{
+    const url=new URL(value.trim());
+    if(url.protocol!=='https:'&&url.protocol!=='http:')return '';
+    if(!url.hostname||url.username||url.password)return '';
+    return url.href;
+  }catch{return '';}
+}
 function parseAnnouncements(value,now=Date.now()){
   if(!value||value.schemaVersion!==1||!Array.isArray(value.items)||value.items.length>50)throw Error('公告格式无效');
   const ids=new Set();
@@ -34,8 +43,8 @@ function parseAnnouncements(value,now=Date.now()){
     ids.add(text(item.id,100));
     const publishedAt=text(item.publishedAt,40),expiresAt=text(item.expiresAt,40);
     if((publishedAt&&!Number.isFinite(Date.parse(publishedAt)))||(expiresAt&&!Number.isFinite(Date.parse(expiresAt))))throw Error('公告时间无效');
-    if(item.url&&!siteLink(item.url))throw Error('公告链接无效');
-    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),publishedAt,expiresAt,url:siteLink(item.url),buttonText:text(item.buttonText,40)};
+    if(item.url&&!announcementLink(item.url))throw Error('公告链接无效');
+    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),publishedAt,expiresAt,url:announcementLink(item.url),buttonText:text(item.buttonText,40)};
   }).filter(item=>(!item.publishedAt||Date.parse(item.publishedAt)<=now)&&(!item.expiresAt||Date.parse(item.expiresAt)>now))
     .sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,20);
 }
