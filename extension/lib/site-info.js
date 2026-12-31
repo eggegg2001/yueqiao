@@ -20,20 +20,19 @@ function siteLink(value){
     return url.href;
   }catch{return '';}
 }
+function announcementLink(value){
+  if(typeof value!=='string'||!value.trim()||value.length>2048)return '';
+  try{
+    const url=new URL(value);
+    if((url.protocol!=='https:'&&url.protocol!=='http:')||!url.hostname||url.username||url.password)return '';
+    return url.href;
+  }catch{return '';}
+}
 function parseRelease(value){
   if(!value||value.schemaVersion!==1||!validVersion(value.version))throw Error('版本信息格式无效');
   const downloadUrl=siteLink(value.downloadUrl);
   if(!downloadUrl)throw Error('下载地址无效');
   return {version:value.version,downloadUrl,publishedAt:text(value.publishedAt,40),notes:text(value.notes,6000)};
-}
-function announcementLink(value){
-  if(typeof value!=='string'||!value.trim()||value.length>2048)return '';
-  try{
-    const url=new URL(value.trim());
-    if(url.protocol!=='https:'&&url.protocol!=='http:')return '';
-    if(!url.hostname||url.username||url.password)return '';
-    return url.href;
-  }catch{return '';}
 }
 function parseAnnouncements(value,now=Date.now()){
   if(!value||value.schemaVersion!==1||!Array.isArray(value.items)||value.items.length>50)throw Error('公告格式无效');
