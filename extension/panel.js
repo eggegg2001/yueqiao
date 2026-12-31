@@ -85,7 +85,7 @@ function websiteUpdateContent(){
 }
 function websiteAnnouncementContent(){
   const items=websiteInfo.announcements||[];
-  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${items.length?' 以下为上次获取的公告。':''}</p>`:''}${items.length?items.map(item=>`<article class="website-announcement"><div class="announcement-heading"><h4>${esc(item.title)}</h4>${item.publishedAt?`<time datetime="${esc(item.publishedAt)}">${esc(websiteDate(item.publishedAt))}</time>`:''}</div>${item.body?`<p>${esc(item.body)}</p>`:''}${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')} ${svg('external-link',14)}</a>`:''}</article>`).join(''):websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
+  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${items.length?' 以下为上次获取的公告。':''}</p>`:''}${items.length?items.map(item=>`<article class="website-announcement"><div class="announcement-heading"><h4>${esc(item.title)}</h4>${item.publishedAt?`<time datetime="${esc(item.publishedAt)}">${esc(websiteDate(item.publishedAt))}</time>`:''}</div><p>${esc(item.body)}</p>${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')} ${svg('external-link',14)}</a>`:''}</article>`).join(''):websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
 }
 function syncWebsiteInfo(){
   const notice=document.querySelector('#website-update-notice');
@@ -1933,10 +1933,10 @@ function maybeShowRecordsTip(){
   tip.className='records-ai-tip';tip.setAttribute('role','tooltip');tip.textContent='发给 AI 总结';
   document.body.append(tip);recordsTipNode=tip;
   const width=tip.offsetWidth,height=tip.offsetHeight;
-  const below=rect.top-height-10<8;
+  const below=rect.top-height-14<8;
   tip.classList.toggle('is-below',below);
   tip.style.left=Math.max(12,Math.min(rect.left+rect.width/2-width/2,window.innerWidth-width-12))+'px';
-  tip.style.top=(below?rect.bottom+10:rect.top-height-10)+'px';
+  tip.style.top=(below?rect.bottom+14:rect.top-height-14)+'px';
   requestAnimationFrame(()=>tip.classList.add('is-visible'));
   setTimeout(()=>{if(recordsTipNode===tip)hideRecordsTip();},6000);
   window.addEventListener('scroll',hideRecordsTip,{capture:true,once:true,passive:true});
