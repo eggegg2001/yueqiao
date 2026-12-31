@@ -2,8 +2,8 @@ import {readJSONResponse} from './read-json.js';
 import {abortable} from './async.js';
 
 const WEBSITE_BASE='https://hwrite.cn/yq/';
-const WEBSITE_FEEDS={release:WEBSITE_BASE+'updates/latest.json',announcements:WEBSITE_BASE+'updates/announcements.json'};
-const CACHE_KEY='websiteInfoV1',INTERVAL=15*60*1000;
+const WEBSITE_FEEDS={release:WEBSITE_BASE+'updates/latest.json',announcements:WEBSITE_BASE+'api/announcements'};
+const CACHE_KEY='websiteInfoV2',INTERVAL=15*60*1000;
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
 function validVersion(value){return typeof value==='string'&&/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(value)&&value.split('.').every(part=>Number(part)<=65535);}
 function newerVersion(candidate,current){
@@ -43,7 +43,7 @@ function parseAnnouncements(value,now=Date.now()){
     const publishedAt=text(item.publishedAt,40),expiresAt=text(item.expiresAt,40);
     if((publishedAt&&!Number.isFinite(Date.parse(publishedAt)))||(expiresAt&&!Number.isFinite(Date.parse(expiresAt))))throw Error('公告时间无效');
     if(item.url&&!announcementLink(item.url))throw Error('公告链接无效');
-    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),publishedAt,expiresAt,url:announcementLink(item.url),buttonText:text(item.buttonText,40)};
+    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),type:item.type==='popup'?'popup':'bar',publishedAt,expiresAt,url:announcementLink(item.url),buttonText:text(item.buttonText,40)};
   }).filter(item=>(!item.publishedAt||Date.parse(item.publishedAt)<=now)&&(!item.expiresAt||Date.parse(item.expiresAt)>now))
     .sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,20);
 }

@@ -798,3 +798,12 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .records-ai-tip.is-below.is-visible { transform:translateY(0); }
 .records-ai-tip.is-below::after { top:-4px; bottom:auto; }
 @media(prefers-reduced-motion:reduce) { .records-ai-tip { transition:none; } }
+
+/* 弹窗公告（type=popup）：居中模态弹窗，关闭后不再弹出。 */
+.announcement-dialog { inline-size:min(420px,calc(100vw - 32px)); max-inline-size:none; padding:24px; border:0; border-radius:16px; box-shadow:0 24px 64px rgb(0 0 0 / .24); }
+.announcement-dialog::backdrop { background:#0006; }
+.announcement-dialog-body { display:grid; gap:10px; }
+.announcement-dialog h2 { margin:0; font-size:18px; line-height:1.4; overflow-wrap:anywhere; }
+.announcement-dialog p { margin:0; font-size:14px; line-height:1.75; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+.announcement-dialog-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-block-start:20px; }
+.announcement-dialog-actions .button { margin:0; min-block-size:36px; padding:8px 14px; text-decoration:none; }

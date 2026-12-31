@@ -101,10 +101,30 @@ function syncWebsiteInfo(){
   document.querySelector('#settings-tab-about')?.setAttribute('aria-label',websiteInfo.hasUpdate?'关于，有新版本':'关于');
   syncAnnouncementBar();
 }
-// 顶部公告条：最新一条未关闭的公告，从顶部滑下，黄底白字，文字横向滚动，右侧按钮与关闭。
+// 顶部公告条：最新一条未关闭的顶部公告（type=bar），从顶部滑下，黄底白字，文字横向滚动，右侧按钮与关闭。
 function currentAnnouncement(){
   const items=websiteInfo.announcements||[];
-  return items.find(item=>item&&item.id&&!dismissedAnnouncements.includes(item.id))||null;
+  return items.find(item=>item&&item.id&&item.type!=='popup'&&!dismissedAnnouncements.includes(item.id))||null;
+}
+// 弹窗公告（type=popup）：每次面板打开时显示第一条未关闭的，关闭后不再弹出。
+function currentPopupAnnouncement(){
+  const items=websiteInfo.announcements||[];
+  return items.find(item=>item&&item.id&&item.type==='popup'&&!dismissedAnnouncements.includes(item.id))||null;
+}
+function syncAnnouncementPopup(){
+  const dialog=document.querySelector('#announcement-dialog');
+  if(!dialog||dialog.open||document.visibilityState!=='visible')return;
+  if(document.querySelector('dialog[open]'))return;
+  const item=currentPopupAnnouncement();
+  if(!item)return;
+  dialog.dataset.id=item.id;
+  dialog.querySelector('#announcement-dialog-title').textContent=item.title;
+  const body=dialog.querySelector('#announcement-dialog-text');
+  body.textContent=item.body;body.hidden=!item.body;
+  const link=dialog.querySelector('#announcement-dialog-link');
+  link.hidden=!item.url;
+  if(item.url){link.href=item.url;link.textContent=item.buttonText||'查看详情';}
+  dialog.showModal();
 }
 function hideAnnouncementBar(immediate=false){
   const bar=document.querySelector('#announcement-bar');
@@ -115,6 +135,7 @@ function hideAnnouncementBar(immediate=false){
   if(immediate||reducedMotion())finish();else announcementOutTimer=setTimeout(finish,260);
 }
 function syncAnnouncementBar(){
+  syncAnnouncementPopup();
   const bar=document.querySelector('#announcement-bar');
   if(!bar)return;
   const item=currentAnnouncement();
@@ -1210,6 +1231,7 @@ async function action(name, node) {
     setTimeout(()=>{if(!busy)syncAnnouncementBar();},300);
     return;
   }
+  if(name==='dismiss-announcement-popup'){document.querySelector('#announcement-dialog').close();return;}
   if(name==='view-update'){
     settingsReturn={view:'list',step:0,currentId:null,scroll:window.scrollY};settingsTab='about';currentId=null;edits={};
     await changeWizardPage(()=>{view='settings';render();});return;
@@ -1922,6 +1944,12 @@ function maybeShowRecordsTip(){
 const paint=render;
 render=()=>{paint();silenceReview();maybeShowRecordsTip();};
 i18n.observe(document.documentElement);
+// 弹窗公告关闭（按钮、链接或 Esc）后记为已读，不再弹出。
+document.querySelector('#announcement-dialog').addEventListener('close',()=>{
+  const dialog=document.querySelector('#announcement-dialog'),id=dialog.dataset.id;
+  if(id&&!dismissedAnnouncements.includes(id)){dismissedAnnouncements=[...dismissedAnnouncements,id].slice(-100);try{void chrome.storage.local.set({dismissedAnnouncements});}catch{}}
+  dialog.dataset.id='';
+});
 try{recordsTipShown=Boolean((await chrome.storage.local.get(RECORDS_TIP_KEY))[RECORDS_TIP_KEY]);}catch{recordsTipShown=true;}
 await refresh(true);
 // 打开面板时先问一次当前激活的是哪个任务的阅卷标签页，用来在列表里高亮它。
