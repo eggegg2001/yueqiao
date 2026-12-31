@@ -38,7 +38,7 @@ function parseAnnouncements(value,now=Date.now()){
   if(!value||value.schemaVersion!==1||!Array.isArray(value.items)||value.items.length>50)throw Error('公告格式无效');
   const ids=new Set();
   return value.items.map(item=>{
-    if(!item||!text(item.id,100)||!text(item.title,160)||!text(item.body,6000)||ids.has(text(item.id,100)))throw Error('公告内容无效');
+    if(!item||!text(item.id,100)||!text(item.title,160)||ids.has(text(item.id,100)))throw Error('公告内容无效');
     ids.add(text(item.id,100));
     const publishedAt=text(item.publishedAt,40),expiresAt=text(item.expiresAt,40);
     if((publishedAt&&!Number.isFinite(Date.parse(publishedAt)))||(expiresAt&&!Number.isFinite(Date.parse(expiresAt))))throw Error('公告时间无效');

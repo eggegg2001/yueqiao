@@ -27,7 +27,7 @@
 
 ## 发布公告
 
-修改 announcements.json 即可；items 为空数组表示暂无公告。每条公告 ID 不重复，日期使用带时区的 ISO 时间。publishedAt、expiresAt、url 可以省略；未来公告到时间后随下次检查生效，过期公告自动隐藏。最多接收 50 条、展示最新 20 条。
+修改 announcements.json 即可；items 为空数组表示暂无公告。每条公告 ID 不重复，日期使用带时区的 ISO 时间。body 可以为空；publishedAt、expiresAt、url 可以省略；未来公告到时间后随下次检查生效，过期公告自动隐藏。最多接收 50 条、展示最新 20 条。
 
 ```json
 {
