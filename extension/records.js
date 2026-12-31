@@ -10,6 +10,7 @@ let task=null,view=developer?'developer':params.get('view')==='logs'?'logs':'rec
 const pageSize=50;
 let folderState=null,folderPreviewUrl=null;
 $('#open-folder').hidden=developer;
+$('#ai-summary').hidden=developer||!taskId;
 function releaseFolderPreview(){if(folderPreviewUrl)URL.revokeObjectURL(folderPreviewUrl);folderPreviewUrl=null;}
 function folderCurrent(state){return state.path.at(-1)||state.locations.folders[state.root].directory;}
 function folderPath(state){return state.locations.folders[state.root].path+state.path.map(handle=>'/'+handle.name).join('');}
@@ -172,16 +173,35 @@ $('#record-content').addEventListener('change',event=>{
   if(event.target.id!=='folder-root'||!folderState)return;
   folderState.root=Number(event.target.value);folderState.path=[];folderState.page=null;void renderFolderPage().catch(showFolderError);
 });
+async function runExport(exportView,onProgress){
+  const query={...options(),offset:0},name=task?.name||'开发者日志';
+  if(exportView==='records'&&view!=='records')query.status='all';
+  const type=exportView==='records'?'RECORDS_PAGE':developer?'DEVELOPER_PAGE':'LOGS_PAGE';
+  return exportJSON({name:(developer?'开发者日志':name+'-'+(exportView==='records'?'阅卷记录':'运行日志'))+'.json',header:{task:name,view:exportView},
+    loadPage:page=>send(type,{options:{...query,...page}}),
+    loadItem:row=>send(exportView==='records'?'RECORDS_DETAIL':developer?'DEVELOPER_DETAIL':'LOG_DETAIL',{recordId:row.id,runId:row.runId,seq:row.seq}).then(detail=>({...row,...detail})),
+    onProgress});
+}
 $('#export').addEventListener('click',async()=>{
-  const exportView=view,query={...options(),offset:0},type=pageType(),name=task?.name||'开发者日志',button=$('#export');button.disabled=true;
+  const exportView=view,button=$('#export');button.disabled=true;
   try{
-    await exportJSON({name:(developer?'开发者日志':name+'-'+(exportView==='records'?'阅卷记录':'运行日志'))+'.json',header:{task:name,view:exportView},
-      loadPage:page=>send(type,{options:{...query,...page}}),
-      loadItem:row=>send(exportView==='records'?'RECORDS_DETAIL':developer?'DEVELOPER_DETAIL':'LOG_DETAIL',{recordId:row.id,runId:row.runId,seq:row.seq}).then(detail=>({...row,...detail})),
-      onProgress:count=>{button.textContent=`已导出 ${count} 条`;}});
+    await runExport(exportView,count=>{button.textContent=`已导出 ${count} 条`;});
   }catch(error){if(error.name!=='AbortError'){$('#error').hidden=false;$('#error').textContent=error.message;}}
   finally{button.disabled=false;button.textContent='导出 JSON';}
 });
+$('#ai-summary').addEventListener('click',async()=>{
+  const dialog=$('#ai-summary-dialog'),status=$('#ai-summary-status'),button=$('#ai-summary');
+  if(!dialog.open)dialog.showModal();
+  status.classList.remove('error');status.textContent='正在导出 JSON…';button.disabled=true;
+  try{
+    const result=await runExport('records',count=>{status.textContent=`正在导出 ${count} 条…`;});
+    status.textContent=`已导出 ${result.count} 条。请把下载的 JSON 文件作为附件发给 AI，再输入下面的提示词。`;
+  }catch(error){
+    if(error.name==='AbortError')status.textContent='已取消导出，可以重新点击「发给 AI 总结」。';
+    else{status.classList.add('error');status.textContent='导出失败：'+error.message;}
+  }finally{button.disabled=false;}
+});
+$('#close-ai-summary').addEventListener('click',()=>$('#ai-summary-dialog').close());
 let refreshTimer;
 chrome.storage.onChanged.addListener((changes,area)=>{
   const change=changes['task:'+taskId];

@@ -789,3 +789,12 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .scoring-block > .grading-section:first-of-type { margin-block-start:0; }
 .record-rounds-table { width:100%; border-collapse:collapse; margin-block-start:8px; font-size:13px; }
 .record-rounds-table th,.record-rounds-table td { padding:6px 8px; border-block-end:1px solid var(--line); text-align:start; }
+
+/* 阅卷记录按钮的提示：首次出现时自动弹出一次，之后不再显示。 */
+.records-ai-tip { position:fixed; z-index:40; padding:7px 11px; border-radius:8px; background:#1f2328; color:#fff; font-size:12px; line-height:1.4; white-space:nowrap; box-shadow:0 8px 24px rgb(0 0 0 / .22); pointer-events:none; opacity:0; transform:translateY(4px); transition:opacity 160ms ease, transform 160ms ease; }
+.records-ai-tip.is-visible { opacity:1; transform:translateY(0); }
+.records-ai-tip::after { content:''; position:absolute; left:50%; bottom:-4px; inline-size:10px; block-size:10px; margin-inline-start:-5px; border-radius:2px; background:#1f2328; transform:rotate(45deg); }
+.records-ai-tip.is-below { transform:translateY(-4px); }
+.records-ai-tip.is-below.is-visible { transform:translateY(0); }
+.records-ai-tip.is-below::after { top:-4px; bottom:auto; }
+@media(prefers-reduced-motion:reduce) { .records-ai-tip { transition:none; } }

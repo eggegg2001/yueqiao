@@ -483,9 +483,10 @@ function taskName(task,heading='h2') {
 function taskCard(task) {
   const closed=task.tabClosed||task.error==='绑定的标签页已关闭，请新建任务';
   const configuring=!running(task)&&needsConfiguration(task);
-  if(closed)return `<article data-task-id="${task.id}" class="task-card closed-task"><h2>${esc(task.name)}</h2>${errorBox(task)}<div class="task-actions task-card-actions">${deleteButton(task.id)}</div></article>`;
+  if(closed)return `<article data-task-id="${task.id}" class="task-card closed-task"><h2>${esc(task.name)}</h2>${errorBox(task)}<div class="task-actions task-card-actions">${button(svg('notebook-text',16)+'阅卷记录','records','secondary',`data-id="${task.id}"`)}${deleteButton(task.id)}</div></article>`;
   const currentTab=task.id&&task.id===activeTabTask;
-  return `<article data-task-id="${task.id}" class="task-card ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''} ${currentTab?'is-current-tab':''}"><div class="task-name-row">${taskName(task)}${currentTab?'<span class="task-current-tab">当前标签页</span>':''}${button('<span class="task-menu-dots" aria-hidden="true"><i></i><i></i><i></i></span>','task-menu','task-neutral task-menu-trigger',`data-id="${task.id}" aria-label="更多操作：${esc(task.name)}" aria-haspopup="menu" aria-controls="task-action-menu" aria-expanded="${taskMenuId===task.id}"`)}</div>${taskStatus(task)}${configuring?'':`<div class="task-metrics"><strong>${taskCount(task)}</strong></div>`}<div class="task-actions task-card-actions task-card-footer">${button(configuring?'继续配置':'打开',configuring?'continue-config':'open','task-neutral task-detail',`data-id="${task.id}"`)}</div></article>`;
+  const records=task.status==='completed'?button(svg('notebook-text',16)+'阅卷记录','records','task-neutral',`data-id="${task.id}"`):'';
+  return `<article data-task-id="${task.id}" class="task-card ${task.status==='completed'?'is-completed':''} ${configuring?'is-configuring':''} ${currentTab?'is-current-tab':''}"><div class="task-name-row">${taskName(task)}${currentTab?'<span class="task-current-tab">当前标签页</span>':''}${button('<span class="task-menu-dots" aria-hidden="true"><i></i><i></i><i></i></span>','task-menu','task-neutral task-menu-trigger',`data-id="${task.id}" aria-label="更多操作：${esc(task.name)}" aria-haspopup="menu" aria-controls="task-action-menu" aria-expanded="${taskMenuId===task.id}"`)}</div>${taskStatus(task)}${configuring?'':`<div class="task-metrics"><strong>${taskCount(task)}</strong></div>`}<div class="task-actions task-card-actions task-card-footer">${button(configuring?'继续配置':'打开',configuring?'continue-config':'open','task-neutral task-detail',`data-id="${task.id}"`)}${records}</div></article>`;
 }
 function taskMenuItems(task,context='list'){
   const attrs=`data-id="${esc(task.id)}" role="menuitem" tabindex="-1"`;
@@ -1672,6 +1673,7 @@ document.addEventListener('change', event => {
 });
 const disclosureAnimations=new WeakMap();
 document.addEventListener('click', async event => {
+  hideRecordsTip();
   const selectTrigger=event.target.closest('[data-action="open-icon-select"]');
   if(selectTrigger){openIconSelect(selectTrigger);return;}
   const option=event.target.closest('[data-action="choose-icon-option"]');
@@ -1890,9 +1892,37 @@ function silenceReview(){
   void chrome.runtime.sendMessage({type:'STOP_REVIEW_ALERT',id:task.id}).catch(()=>{});
 }
 document.addEventListener('visibilitychange',silenceReview);
+// 阅卷记录按钮的提示只自动弹一次，提醒可以发给 AI 总结。
+const RECORDS_TIP_KEY='recordsAiTipShown';
+let recordsTipShown=true,recordsTipNode=null;
+function hideRecordsTip(){
+  if(!recordsTipNode)return;
+  const node=recordsTipNode;recordsTipNode=null;node.remove();
+}
+function maybeShowRecordsTip(){
+  if(recordsTipShown||recordsTipNode||view!=='list')return;
+  const target=app.querySelector('.task-list [data-action="records"]');
+  if(!target)return;
+  const rect=target.getBoundingClientRect();
+  if(!rect.width||rect.bottom<0||rect.top>window.innerHeight)return;
+  recordsTipShown=true;
+  try{void chrome.storage.local.set({[RECORDS_TIP_KEY]:true});}catch{}
+  const tip=document.createElement('div');
+  tip.className='records-ai-tip';tip.setAttribute('role','tooltip');tip.textContent='发给 AI 总结';
+  document.body.append(tip);recordsTipNode=tip;
+  const width=tip.offsetWidth,height=tip.offsetHeight;
+  const below=rect.top-height-10<8;
+  tip.classList.toggle('is-below',below);
+  tip.style.left=Math.max(12,Math.min(rect.left+rect.width/2-width/2,window.innerWidth-width-12))+'px';
+  tip.style.top=(below?rect.bottom+10:rect.top-height-10)+'px';
+  requestAnimationFrame(()=>tip.classList.add('is-visible'));
+  setTimeout(()=>{if(recordsTipNode===tip)hideRecordsTip();},6000);
+  window.addEventListener('scroll',hideRecordsTip,{capture:true,once:true,passive:true});
+}
 const paint=render;
-render=()=>{paint();silenceReview();};
+render=()=>{paint();silenceReview();maybeShowRecordsTip();};
 i18n.observe(document.documentElement);
+try{recordsTipShown=Boolean((await chrome.storage.local.get(RECORDS_TIP_KEY))[RECORDS_TIP_KEY]);}catch{recordsTipShown=true;}
 await refresh(true);
 // 打开面板时先问一次当前激活的是哪个任务的阅卷标签页，用来在列表里高亮它。
 void bridge({type:'ACTIVE_TASK_TAB'}).then(result=>{markActiveTabTask(result?.id||null);}).catch(()=>{});
