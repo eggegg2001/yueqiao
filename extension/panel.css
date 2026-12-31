@@ -578,12 +578,12 @@ body:has(#task-sheet[open]) .app-settings-entry { visibility:hidden; pointer-eve
 body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-events:none; }
 .website-update-notice > div { display:flex; align-items:center; gap:6px; }
 .website-update-notice .button { padding:6px 8px; min-block-size:30px; font-size:12px; }
-/* 公告条：在页面顶部向下展开的长条，黄底白字，文字横向滚动，右侧按钮与关闭。 */
-.announcement-bar { position:relative; z-index:30; inline-size:min(720px, calc(100vw - 24px)); margin:0 auto; border:0; border-radius:0 0 10px 10px; background:#e6a700; color:#fff; font-size:12px; overflow:hidden; max-block-size:0; opacity:0; transition:max-block-size 260ms cubic-bezier(.23,1,.32,1), opacity 200ms ease; }
+/* 公告岛：页面顶部居中的悬浮胶囊，黄底白字，文字横向滚动，右侧按钮与关闭。 */
+.announcement-bar { position:relative; z-index:30; inline-size:min(560px, calc(100vw - 24px)); margin:0 auto; border:0; border-radius:999px; background:#e6a700; color:#fff; font-size:12px; overflow:hidden; max-block-size:0; opacity:0; box-shadow:0 10px 28px rgb(0 0 0 / .18), 0 2px 6px rgb(0 0 0 / .10); transform:translateY(-8px) scale(.92); transition:max-block-size 260ms cubic-bezier(.23,1,.32,1), margin-block-start 260ms cubic-bezier(.23,1,.32,1), opacity 200ms ease, transform 320ms cubic-bezier(.34,1.56,.64,1); }
 .announcement-bar[hidden] { display:none; }
-.announcement-bar.announcement-in { max-block-size:120px; opacity:1; }
-.announcement-bar.announcement-out { max-block-size:0; opacity:0; }
-.announcement-bar-row { display:flex; align-items:center; gap:8px; padding:8px 10px 8px 14px; }
+.announcement-bar.announcement-in { max-block-size:120px; margin-block-start:10px; opacity:1; transform:translateY(0) scale(1); }
+.announcement-bar.announcement-out { max-block-size:0; margin-block-start:0; opacity:0; transform:translateY(-8px) scale(.92); }
+.announcement-bar-row { display:flex; align-items:center; gap:8px; padding:6px 6px 6px 16px; }
 .announcement-bar-track { flex:1; min-inline-size:0; overflow:hidden; white-space:nowrap; }
 .announcement-bar-track > span { display:inline-block; padding-inline-start:100%; animation:announcement-scroll 22s linear infinite; }
 .announcement-bar-track > span:hover,
@@ -592,13 +592,13 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .announcement-bar-text { font-weight:500; }
 .announcement-bar-text strong { font-weight:700; }
 .announcement-bar button.announcement-bar-open,
-.announcement-bar a.announcement-bar-open { flex:none; display:inline-flex; align-items:center; min-block-size:28px; padding:4px 10px; border:0; border-radius:6px; background:#ffffff; color:#8a5a00; font-size:12px; font-weight:600; text-decoration:none; }
+.announcement-bar a.announcement-bar-open { flex:none; display:inline-flex; align-items:center; min-block-size:28px; padding:5px 12px; border:0; border-radius:999px; background:#ffffff; color:#8a5a00; font-size:12px; font-weight:600; text-decoration:none; }
 .announcement-bar button.announcement-bar-open:hover,
 .announcement-bar a.announcement-bar-open:hover { background:#fff6e0; }
 .announcement-bar button.announcement-bar-close { flex:none; inline-size:28px; min-block-size:28px; padding:5px; border:0; border-radius:50%; background:transparent; color:#fff; }
 .announcement-bar button.announcement-bar-close:hover { background:#ffffff2e; }
 .announcement-bar button.announcement-bar-close .ui-icon { filter:invert(1); }
-@media(prefers-reduced-motion:reduce) { .announcement-bar { transition:none; } .announcement-bar-track > span { animation:none; padding-inline-start:0; } }
+@media(prefers-reduced-motion:reduce) { .announcement-bar { transition:none; transform:none; } .announcement-bar-track > span { animation:none; padding-inline-start:0; } }
 .about-updates,.about-announcements { margin-block-end:24px; padding:20px; background:var(--surface); border-radius:12px; }
 .about-updates h3,.about-announcements > h3 { font-size:16px; }
 .about-updates .section-row { margin:0; gap:12px; }
@@ -791,11 +791,13 @@ body:has(#task-sheet[open]) .website-update-notice { visibility:hidden; pointer-
 .record-rounds-table th,.record-rounds-table td { padding:6px 8px; border-block-end:1px solid var(--line); text-align:start; }
 
 /* 阅卷记录按钮的提示：首次出现时自动弹出一次，之后不再显示。 */
-.records-ai-tip { position:fixed; z-index:40; padding:9px 16px; border-radius:999px; background:#111317; color:#fff; font-size:13px; font-weight:500; line-height:1.3; letter-spacing:.01em; white-space:nowrap; box-shadow:0 10px 28px rgb(0 0 0 / .28), 0 2px 6px rgb(0 0 0 / .16), inset 0 0 0 1px rgb(255 255 255 / .08); pointer-events:none; opacity:0; transform:translateY(6px) scale(.6); transform-origin:50% 100%; transition:opacity 180ms ease, transform 420ms cubic-bezier(.34,1.56,.64,1); }
-.records-ai-tip.is-visible { opacity:1; transform:translateY(0) scale(1); }
-.records-ai-tip.is-below { transform:translateY(-6px) scale(.6); transform-origin:50% 0; }
-.records-ai-tip.is-below.is-visible { transform:translateY(0) scale(1); }
-@media(prefers-reduced-motion:reduce) { .records-ai-tip,.records-ai-tip.is-below { transition:opacity 120ms linear; transform:none; } }
+.records-ai-tip { position:fixed; z-index:40; padding:7px 11px; border-radius:8px; background:#1f2328; color:#fff; font-size:12px; line-height:1.4; white-space:nowrap; box-shadow:0 8px 24px rgb(0 0 0 / .22); pointer-events:none; opacity:0; transform:translateY(4px); transition:opacity 160ms ease, transform 160ms ease; }
+.records-ai-tip.is-visible { opacity:1; transform:translateY(0); }
+.records-ai-tip::after { content:''; position:absolute; left:50%; bottom:-4px; inline-size:10px; block-size:10px; margin-inline-start:-5px; border-radius:2px; background:#1f2328; transform:rotate(45deg); }
+.records-ai-tip.is-below { transform:translateY(-4px); }
+.records-ai-tip.is-below.is-visible { transform:translateY(0); }
+.records-ai-tip.is-below::after { top:-4px; bottom:auto; }
+@media(prefers-reduced-motion:reduce) { .records-ai-tip { transition:none; } }
 
 /* 弹窗公告（type=popup）：居中模态弹窗，关闭后不再弹出。 */
 .announcement-dialog { inline-size:min(420px,calc(100vw - 32px)); max-inline-size:none; padding:24px; border:0; border-radius:16px; box-shadow:0 24px 64px rgb(0 0 0 / .24); }

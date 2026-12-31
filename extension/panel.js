@@ -1933,10 +1933,10 @@ function maybeShowRecordsTip(){
   tip.className='records-ai-tip';tip.setAttribute('role','tooltip');tip.textContent='发给 AI 总结';
   document.body.append(tip);recordsTipNode=tip;
   const width=tip.offsetWidth,height=tip.offsetHeight;
-  const below=rect.top-height-14<8;
+  const below=rect.top-height-10<8;
   tip.classList.toggle('is-below',below);
   tip.style.left=Math.max(12,Math.min(rect.left+rect.width/2-width/2,window.innerWidth-width-12))+'px';
-  tip.style.top=(below?rect.bottom+14:rect.top-height-14)+'px';
+  tip.style.top=(below?rect.bottom+10:rect.top-height-10)+'px';
   requestAnimationFrame(()=>tip.classList.add('is-visible'));
   setTimeout(()=>{if(recordsTipNode===tip)hideRecordsTip();},6000);
   window.addEventListener('scroll',hideRecordsTip,{capture:true,once:true,passive:true});
