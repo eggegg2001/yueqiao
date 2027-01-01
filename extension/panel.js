@@ -77,15 +77,15 @@ let settingsTab='models';
 let storageSettings=null, reviewSound=true;
 let websiteInfo={},websiteChecking=false,dismissedUpdate='',dismissedAnnouncements=[],announcementOutTimer=0;
 function updateDot(){return `<span class="update-dot" aria-hidden="true"${websiteInfo.hasUpdate?'':' hidden'}></span>`;}
-function websiteDate(value){const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString():'';}
 function websiteUpdateContent(){
   const release=websiteInfo.release;
   const status=websiteChecking?'正在检查…':websiteInfo.releaseError||(!websiteInfo.release?'尚未检查更新':websiteInfo.hasUpdate?`发现新版本 ${release.version}`:'已是最新版本');
   return `<section class="about-updates" aria-label="版本更新"><div class="section-row"><h3>版本更新 ${updateDot()}</h3>${button(websiteChecking?'<i class="spinner" aria-hidden="true"></i> 检查中':'检查更新','check-updates','secondary',websiteChecking?'disabled':'')}</div><p class="website-status ${websiteInfo.releaseError?'website-error':''}" role="status">${esc(status)}</p>${websiteInfo.hasUpdate&&release?`<p class="release-notes">${esc(release.notes)}</p><a class="button secondary" href="${esc(release.downloadUrl)}" target="_blank" rel="noopener noreferrer">下载 ${esc(release.version)} ${svg('external-link',14)}</a>`:''}${websiteInfo.releaseCheckedAt?`<p class="website-checked muted">上次成功检查：${esc(new Date(websiteInfo.releaseCheckedAt).toLocaleString())}</p>`:''}</section>`;
 }
 function websiteAnnouncementContent(){
-  const items=websiteInfo.announcements||[];
-  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${items.length?' 以下为上次获取的公告。':''}</p>`:''}${items.length?items.map(item=>`<article class="website-announcement"><div class="announcement-heading"><h4>${esc(item.title)}</h4>${item.publishedAt?`<time datetime="${esc(item.publishedAt)}">${esc(websiteDate(item.publishedAt))}</time>`:''}</div><p>${esc(item.body)}</p>${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')} ${svg('external-link',14)}</a>`:''}</article>`).join(''):websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
+  const item=(websiteInfo.announcements||[])[0];
+  const has=item&&item.content;
+  return `<section class="about-announcements" aria-label="公告"><h3>公告</h3>${websiteInfo.announcementsError?`<p class="website-status muted" role="status">${esc(websiteInfo.announcementsError)}${has?' 以下为上次获取的公告。':''}</p>`:''}${has?`<article class="website-announcement"><p>${esc(item.content)}</p>${item.url?`<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')} ${svg('external-link',14)}</a>`:''}</article>`:websiteInfo.announcementsError?'':`<p class="website-status muted">${websiteChecking&&!websiteInfo.announcementsCheckedAt?'正在获取公告…':websiteInfo.announcementsCheckedAt?'暂无公告':'尚未获取公告'}</p>`}</section>`;
 }
 function syncWebsiteInfo(){
   const notice=document.querySelector('#website-update-notice');
@@ -101,15 +101,14 @@ function syncWebsiteInfo(){
   document.querySelector('#settings-tab-about')?.setAttribute('aria-label',websiteInfo.hasUpdate?'关于，有新版本':'关于');
   syncAnnouncementBar();
 }
-// 顶部公告条：最新一条未关闭的顶部公告（type=bar），从顶部滑下，黄底白字，文字横向滚动，右侧按钮与关闭。
+// 公告只有一条：顶部公告条（type=bar）或弹窗公告（type=popup）。关闭后按公告内容的 key 记为已读，后台改了内容就重新显示。
 function currentAnnouncement(){
   const items=websiteInfo.announcements||[];
-  return items.find(item=>item&&item.id&&item.type!=='popup'&&!dismissedAnnouncements.includes(item.id))||null;
+  return items.find(item=>item&&item.key&&item.type!=='popup'&&!dismissedAnnouncements.includes(item.key))||null;
 }
-// 弹窗公告（type=popup）：每次面板打开时显示第一条未关闭的，关闭后不再弹出。
 function currentPopupAnnouncement(){
   const items=websiteInfo.announcements||[];
-  return items.find(item=>item&&item.id&&item.type==='popup'&&!dismissedAnnouncements.includes(item.id))||null;
+  return items.find(item=>item&&item.key&&item.type==='popup'&&!dismissedAnnouncements.includes(item.key))||null;
 }
 function syncAnnouncementPopup(){
   const dialog=document.querySelector('#announcement-dialog');
@@ -117,10 +116,8 @@ function syncAnnouncementPopup(){
   if(document.querySelector('dialog[open]'))return;
   const item=currentPopupAnnouncement();
   if(!item)return;
-  dialog.dataset.id=item.id;
-  dialog.querySelector('#announcement-dialog-title').textContent=item.title;
-  const body=dialog.querySelector('#announcement-dialog-text');
-  body.textContent=item.body;body.hidden=!item.body;
+  dialog.dataset.id=item.key;
+  dialog.querySelector('#announcement-dialog-text').textContent=item.content;
   const link=dialog.querySelector('#announcement-dialog-link');
   link.hidden=!item.url;
   if(item.url){link.href=item.url;link.textContent=item.buttonText||'查看详情';}
@@ -140,15 +137,15 @@ function syncAnnouncementBar(){
   if(!bar)return;
   const item=currentAnnouncement();
   if(!item){hideAnnouncementBar();return;}
-  if(bar.dataset.id===item.id&&!bar.hidden)return;
+  if(bar.dataset.id===item.key&&!bar.hidden)return;
   clearTimeout(announcementOutTimer);
-  const title=esc(item.title),body=esc(String(item.body||'').replace(/\s+/g,' '));
-  const length=String(item.title||'').length+String(item.body||'').length;
+  const content=esc(String(item.content||'').replace(/\s+/g,' '));
+  const length=String(item.content||'').length;
   const duration=Math.max(8,Math.min(40,Math.ceil(length/6)));
-  bar.dataset.id=item.id;
-  bar.innerHTML=`<div class="announcement-bar-row"><div class="announcement-bar-track"><span style="animation-duration:${duration}s"><span class="announcement-bar-text"><strong>${title}</strong>${body?`：${body}`:''}</span></span></div>${item.url?`<a class="announcement-bar-open" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')}</a>`:''}<button type="button" class="announcement-bar-close" data-action="dismiss-announcement" aria-label="关闭公告">${svg('close',16)}</button></div>`;
+  bar.dataset.id=item.key;
+  bar.innerHTML=`<div class="announcement-bar-row"><div class="announcement-bar-track"><span style="animation-duration:${duration}s"><span class="announcement-bar-text">${content}</span></span></div>${item.url?`<a class="announcement-bar-open" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.buttonText||'查看详情')}</a>`:''}<button type="button" class="announcement-bar-close" data-action="dismiss-announcement" aria-label="关闭公告">${svg('close',16)}</button></div>`;
   bar.hidden=false;
-  requestAnimationFrame(()=>{if(bar.dataset.id===item.id&&!bar.hidden){bar.classList.remove('announcement-out');bar.classList.add('announcement-in');}});
+  requestAnimationFrame(()=>{if(bar.dataset.id===item.key&&!bar.hidden){bar.classList.remove('announcement-out');bar.classList.add('announcement-in');}});
 }
 async function checkWebsite(force=false){
   if(websiteChecking)return;
@@ -1225,7 +1222,7 @@ async function action(name, node) {
   if(name==='check-updates'){await checkWebsite(true);return;}
   if(name==='dismiss-update'){dismissedUpdate=websiteInfo.release?.version||'';await chrome.storage.local.set({dismissedUpdateVersion:dismissedUpdate});syncWebsiteInfo();return;}
   if(name==='dismiss-announcement'){
-    const id=currentAnnouncement()?.id;
+    const id=currentAnnouncement()?.key;
     if(id&&!dismissedAnnouncements.includes(id)){dismissedAnnouncements=[...dismissedAnnouncements,id].slice(-100);try{await chrome.storage.local.set({dismissedAnnouncements});}catch{}}
     hideAnnouncementBar();
     setTimeout(()=>{if(!busy)syncAnnouncementBar();},300);

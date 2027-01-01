@@ -3,7 +3,7 @@ import {abortable} from './async.js';
 
 const WEBSITE_BASE='https://hwrite.cn/yq/';
 const WEBSITE_FEEDS={release:WEBSITE_BASE+'updates/latest.json',announcements:WEBSITE_BASE+'api/announcements'};
-const CACHE_KEY='websiteInfoV2',INTERVAL=15*60*1000;
+const CACHE_KEY='websiteInfoV3',INTERVAL=15*60*1000;
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
 function validVersion(value){return typeof value==='string'&&/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(value)&&value.split('.').every(part=>Number(part)<=65535);}
 function newerVersion(candidate,current){
@@ -34,25 +34,35 @@ function parseRelease(value){
   if(!downloadUrl)throw Error('下载地址无效');
   return {version:value.version,downloadUrl,publishedAt:text(value.publishedAt,40),notes:text(value.notes,6000)};
 }
-function parseAnnouncements(value,now=Date.now()){
-  if(!value||value.schemaVersion!==1||!Array.isArray(value.items)||value.items.length>50)throw Error('公告格式无效');
-  const ids=new Set();
-  return value.items.map(item=>{
-    if(!item||!text(item.id,100)||!text(item.title,160)||ids.has(text(item.id,100)))throw Error('公告内容无效');
-    ids.add(text(item.id,100));
-    const publishedAt=text(item.publishedAt,40),expiresAt=text(item.expiresAt,40);
-    if((publishedAt&&!Number.isFinite(Date.parse(publishedAt)))||(expiresAt&&!Number.isFinite(Date.parse(expiresAt))))throw Error('公告时间无效');
-    if(item.url&&!announcementLink(item.url))throw Error('公告链接无效');
-    return {id:text(item.id,100),title:text(item.title,160),body:text(item.body,6000),type:item.type==='popup'?'popup':'bar',publishedAt,expiresAt,url:announcementLink(item.url),buttonText:text(item.buttonText,40)};
-  }).filter(item=>(!item.publishedAt||Date.parse(item.publishedAt)<=now)&&(!item.expiresAt||Date.parse(item.expiresAt)>now))
-    .sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,20);
+// 后台只维护一条公告。内容为空表示没有公告；key 由公告内容算出，内容一改就重新弹出。
+function announcementKey(content,type,url,buttonText){
+  const source=[content,type,url,buttonText].join('\n');let hash=2166136261;
+  for(let i=0;i<source.length;i++){hash^=source.charCodeAt(i);hash=Math.imul(hash,16777619);}
+  return 'a'+(hash>>>0).toString(36);
+}
+function parseAnnouncements(value){
+  if(!value||value.schemaVersion!==1)throw Error('公告格式无效');
+  let content,type,url,buttonText;
+  if(Array.isArray(value.items)){
+    // 旧版 items 数组格式，仅在后台切换期间兼容。
+    const item=value.items.find(entry=>entry&&(text(entry.title,160)||text(entry.body,6000)));
+    content=item?[text(item.title,160),text(item.body,6000)].filter(Boolean).join('\n'):'';
+    type=item?.type;url=item?.url;buttonText=item?.buttonText;
+  }else{
+    if(typeof value.content!=='string')throw Error('公告内容无效');
+    content=text(value.content,6000);type=value.type;url=value.url;buttonText=value.buttonText;
+  }
+  if(url&&!announcementLink(url))throw Error('公告链接无效');
+  if(!content)return [];
+  const link=announcementLink(url),kind=type==='popup'?'popup':'bar',label=text(buttonText,40);
+  return [{key:announcementKey(content,kind,link,label),content,type:kind,url:link,buttonText:label}];
 }
 
 export function createWebsiteClient({storage,fetcher=fetch,now=()=>Date.now(),version}){
   let pending=null;
   const present=cache=>{
     const data={...cache};
-    data.announcements=(data.announcements||[]).filter(item=>(!item.publishedAt||Date.parse(item.publishedAt)<=now())&&(!item.expiresAt||Date.parse(item.expiresAt)>now()));
+    data.announcements=Array.isArray(data.announcements)?data.announcements:[];
     return {...data,currentVersion:version,hasUpdate:newerVersion(data.release?.version,version)};
   };
   async function status(){return present((await storage.get(CACHE_KEY))[CACHE_KEY]||{});}
@@ -69,7 +79,7 @@ export function createWebsiteClient({storage,fetcher=fetch,now=()=>Date.now(),ve
       if(!force&&cache.lastAttempt&&now()-cache.lastAttempt<INTERVAL)return present(cache);
       const results=await Promise.allSettled([
         getFeed('release').then(parseRelease),
-        getFeed('announcements').then(value=>parseAnnouncements(value,now()))
+        getFeed('announcements').then(parseAnnouncements)
       ]);
       const next={...cache,lastAttempt:now(),releaseError:'',announcementsError:''};
       for(const [index,kind] of ['release','announcements'].entries()){
