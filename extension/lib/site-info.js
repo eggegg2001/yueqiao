@@ -34,7 +34,8 @@ function parseRelease(value){
   if(!downloadUrl)throw Error('下载地址无效');
   return {version:value.version,downloadUrl,publishedAt:text(value.publishedAt,40),notes:text(value.notes,6000)};
 }
-// 后台只维护一条公告。内容为空表示没有公告；key 由公告内容算出，内容一改就重新弹出。
+// 后台只维护一条公告。内容为空表示没有公告。已读记录用公告 id：后台每次保存都会生成新 id，所以内容相同也能再推送一次；
+// 旧数据没有 id 时退回按内容算 key。
 function announcementKey(content,type,url,buttonText){
   const source=[content,type,url,buttonText].join('\n');let hash=2166136261;
   for(let i=0;i<source.length;i++){hash^=source.charCodeAt(i);hash=Math.imul(hash,16777619);}
@@ -42,20 +43,21 @@ function announcementKey(content,type,url,buttonText){
 }
 function parseAnnouncements(value){
   if(!value||value.schemaVersion!==1)throw Error('公告格式无效');
-  let content,type,url,buttonText;
+  let id,content,type,url,buttonText;
   if(Array.isArray(value.items)){
     // 旧版 items 数组格式，仅在后台切换期间兼容。
     const item=value.items.find(entry=>entry&&(text(entry.title,160)||text(entry.body,6000)));
+    id=item?.id;
     content=item?[text(item.title,160),text(item.body,6000)].filter(Boolean).join('\n'):'';
     type=item?.type;url=item?.url;buttonText=item?.buttonText;
   }else{
     if(typeof value.content!=='string')throw Error('公告内容无效');
-    content=text(value.content,6000);type=value.type;url=value.url;buttonText=value.buttonText;
+    id=value.id;content=text(value.content,6000);type=value.type;url=value.url;buttonText=value.buttonText;
   }
   if(url&&!announcementLink(url))throw Error('公告链接无效');
   if(!content)return [];
-  const link=announcementLink(url),kind=type==='popup'?'popup':'bar',label=text(buttonText,40);
-  return [{key:announcementKey(content,kind,link,label),content,type:kind,url:link,buttonText:label}];
+  const link=announcementLink(url),kind=type==='popup'?'popup':'bar',label=text(buttonText,40),announcementId=text(id,100);
+  return [{key:announcementId||announcementKey(content,kind,link,label),id:announcementId,content,type:kind,url:link,buttonText:label}];
 }
 
 export function createWebsiteClient({storage,fetcher=fetch,now=()=>Date.now(),version}){
