@@ -10,14 +10,14 @@
 
 <p align="center">
   <a href="https://hwrite.cn/yq/get-started.html"><strong>下载</strong></a> ·
-  <a href="https://hwrite.cn/yq/how-it-works.html">工作原理</a> ·
-  <a href="https://hwrite.cn/yq/get-started.html">使用教程</a> ·
+  <a href="https://hwrite.cn/yq/ai.html">接入 AI</a> ·
+  <a href="https://hwrite.cn/yq/article/">使用教程</a> ·
   <a href="https://hwrite.cn/yq/privacy.html">隐私政策</a> ·
   <a href="https://github.com/eggegg2001/yueqiao/issues">问题反馈</a>
 </p>
 
 <p align="center">
-  <a href="https://hwrite.cn/yq/how-it-works.html">
+  <a href="https://hwrite.cn/yq/get-started.html">
     <img src="./docs/readme/hero.png" width="100%" alt="左侧是一张学生答题卡原图，中间是 AI 评分与填分提交，右侧是阅桥侧栏中的任务列表" />
   </a>
 </p>
@@ -26,36 +26,44 @@
 
 你在自己的阅卷网页上点选三个位置——答题图片、分数框、提交按钮——再选一个 AI 模型、填好参考答案和评分标准，就可以让它一份一份地批下去。图片直接读网页上的原图地址，不是截屏，放大了也清楚。
 
+还可以再选一个「题号」位置：题号文字一旦变化，阅桥会立即暂停任务并提醒，避免把这份答卷的分数填到另一道题上。
+
 ## 你能得到什么
 
 - **任意阅卷平台。** 不需要平台提供接口或配合改造，能打开网页就能用。
-- **你自己的模型。** DeepSeek、通义千问、豆包、OpenAI 兼容接口、本机 Ollama，或任意中转站；不经过阅桥中转。
+- **你自己的模型。** DeepSeek、通义千问、豆包、Kimi、智谱、MiniMax、OpenAI、Gemini、讯飞星火、小米 MiMo、OpenAI 兼容接口、本机 Ollama / LM Studio，或任意中转站；不经过阅桥中转。
 - **先试改再正式。** 先真实评一份，确认效果和分数框都正常，再开始跑整批。
 - **多任务并行。** 一个侧栏管理多个任务，各自绑定一个标签页，后台运行，可以同时做别的事。
-- **每一步都留痕。** 分数、学生作答、完整 AI 对话和提示词都能回看，可筛选、排序、导出 JSON。
+- **每一步都留痕。** 分数、学生作答、答题图片、完整 AI 对话和提示词都能回看，可筛选、排序、导出 JSON。
+- **交给 AI 总结。** 阅卷结束后可以一键把阅卷记录导出为 JSON，附上教程和示例提示词，交给 AI 总结错例、做讲评课件、出变式题。
 - **免费开源。** 自有部分 MIT 许可，第三方组件保留各自许可。
 
 ## 它怎么工作
 
 1. **打开阅卷页。** 用浏览器打开你平时批卷的网站。
-2. **点三下。** 把答题图片、分数框、提交按钮指给阅桥，三个位置只需要指一次。
+2. **点三下。** 把答题图片、分数框、提交按钮指给阅桥，三个位置只需要指一次；也可以再选「题号」，题号变化时自动暂停。
 3. **接上 AI。** 选服务商和模型，填参考答案、评分标准、满分。
 4. **试改一份。** 阅桥会真实评分、填分、提交一份，你看结果决定要不要调。
 5. **正式阅卷。** 评分、填分、核对、提交循环执行，直到本轮份数用完。
 
 AI 每次只收到评分需要的东西：这张答卷的图片、题干、参考答案、评分标准。它必须回一个固定格式的 JSON（分数、逐项理由、置信度、是否需要人工复核）；格式不对或需要复核就停下来，不会硬猜一个分数。
 
-任务、答卷、记录和 API Key 都保存在浏览器本地，也可以再导出一份到你选的文件夹。开发者没有服务器，收不到任何内容。详细说明见[工作原理](https://hwrite.cn/yq/how-it-works.html)和[隐私政策](https://hwrite.cn/yq/privacy.html)。
+任务、答卷、记录和 API Key 都保存在浏览器本地，也可以再导出一份到你选的文件夹。除了检查版本与公告，扩展不连接任何阅桥服务器。详细说明见[接入 AI](https://hwrite.cn/yq/ai.html)和[隐私政策](https://hwrite.cn/yq/privacy.html)。
 
 ## 安装
 
-需要 Chrome / Edge 120 或更新版本。商店版本上线前，从[官网](https://hwrite.cn/yq/get-started.html)下载安装包，或直接用本仓库源码：
+需要 Chrome / Edge 120 或更新版本。可以从商店安装，也可以从[官网](https://hwrite.cn/yq/get-started.html)下载安装包，或直接用本仓库源码：
+
+- **Chrome 应用商店**：[安装阅桥](https://chromewebstore.google.com/detail/eacnmplemeeaajbgcaldcicfdakhbfoj)
+- **Edge 加载项**：[安装阅桥](https://microsoftedge.microsoft.com/addons/detail/%E9%98%85%E6%A1%A5/mcekjihhhaohpaggipllgdgpeandmcem)
+- **官网安装包**：下载解压后得到 `extension` 文件夹，再按下面的步骤加载。
+- **本仓库源码**：直接使用 `extension` 文件夹。
 
 1. 打开 `chrome://extensions` 或 `edge://extensions`，开启开发者模式。
-2. 点「加载已解压的扩展程序」，选择本仓库的 `extension` 文件夹；下载的 ZIP 要先解压。
+2. 点「加载已解压的扩展程序」，选择 `extension` 文件夹；下载的 ZIP 要先解压。
 3. 打开阅桥，先用内置的模拟阅卷页面试一遍完整流程，不需要平台账号。
 
-扩展当前不在任何商店上架时，浏览器可能提示「未在商店中发布」，选择保留即可。升级后请重新加载扩展并刷新阅卷页面。
+商店版本通常比官网安装包更新得慢，想要最新功能可以从官网下载。升级后请重新加载扩展并刷新阅卷页面。
 
 ## 接上一个 AI
 
@@ -70,7 +78,7 @@ AI 每次只收到评分需要的东西：这张答卷的图片、题干、参�
 - **本地保存。** 任务配置、答题卡图片、阅卷记录、运行日志、AI 对话和 API Key 存在浏览器本地；设置里可以把记录目录换成你自己授权的文件夹。
 - **只发给你选的模型。** 答题卡图片、题干、参考答案、评分标准会发送到你配置的模型服务，按该服务商的条款处理。
 - **没有账号、没有统计。** 没有阅桥账号、作者中转服务器或上报服务。
-- **官网请求只有两个静态文件。** 打开扩展时会取 `/yq/updates/latest.json` 和 `/yq/updates/announcements.json` 检查版本与公告，不含任务、图片或 Key；远端内容按纯文本展示，不执行代码。
+- **官网请求只有版本文件和公告接口。** 打开扩展时会取 `/yq/updates/latest.json` 和 `/yq/api/announcements` 检查版本与公告，不含任务、图片或 Key；远端内容按纯文本展示，不执行代码。
 - **Key 不做额外加密。** 与浏览器保存的其他站点凭据同级，建议使用额度受限的 Key。
 
 ## 开发
@@ -78,7 +86,6 @@ AI 每次只收到评分需要的东西：这张答卷的图片、题干、参�
 需要 Node.js 22 或更新版本，无需安装 npm 依赖：
 
 ```sh
-npm test
 npm run check
 ```
 
@@ -94,9 +101,11 @@ npm run pack
 
 ## 文档
 
-- [工作原理](https://hwrite.cn/yq/how-it-works.html)
 - [安装与使用教程](https://hwrite.cn/yq/get-started.html)
+- [接入 AI](https://hwrite.cn/yq/ai.html)
+- [教程文章](https://hwrite.cn/yq/article/)
 - [隐私政策](https://hwrite.cn/yq/privacy.html)
+- [服务条款](https://hwrite.cn/yq/terms.html)
 - [更新数据协议](dev/STATIC-UPDATES.md)
 
 ## 授权
